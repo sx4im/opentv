@@ -246,14 +246,18 @@ async function drainActivations(): Promise<void> {
 // Installation errors can arrive after the sidecar has exited.
 const health = tracker && createSessionHealth(tracker, profile, app.getVersion(), isCandidate ? 'candidate' : 'stable');
 app.on('quit', () => health?.end());
-// Launch health and performance share one tracker. Neither depends on the
-// lazy updater module being ready when the renderer first paints.
+// Launch health and performance are independent of lazy update tracking.
 const performanceTracker = !candidate && updateChannel === 'stable' ? tracker : undefined;
 let updateTracking: ReturnType<typeof createUpdateTracking> | undefined;
-async function initializeUpdates() {
-  if (!tracker || updateChannel === 'none' || API_ENV === 'test') return;
-  const { createUpdateTracking } = await import('./updateTracking.ts');
-  updateTracking = createUpdateTracking(appRoot, profile, app.getVersion(), tracker, updateChannel);
+let loadingTracking: Promise<void> | undefined;
+function initializeUpdates() {
+  if (!tracker || updateChannel === 'none' || API_ENV === 'test' || updateTracking) return;
+  return loadingTracking ??= import('./updateTracking.ts').then(({ createUpdateTracking }) => {
+    updateTracking = createUpdateTracking(appRoot, profile, app.getVersion(), tracker, updateChannel);
+  }).catch(() => {
+    loadingTracking = undefined;
+    diagnostics.logger.log('updater', 'warn', 'tracking_load_failed');
+  });
 }
 
 let observedHome = false;
@@ -298,11 +302,7 @@ shutdown = createShutdown(
   },
   {
     report: event => updateTracking?.report(event),
-    beforeRestart(target) {
-      if (pending.length) return relaunch?.save(profile, target, pending);
-      const url = mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents.getURL();
-      if (url && isUiUrl(url, sidecarAppUrl)) relaunch?.save(profile, target, new URL(url).pathname);
-    },
+    beforeRestart: target => relaunch?.saveRestart(profile, target, pending, mainWindow, sidecarAppUrl),
     flush: () => updateTracking?.flush(),
     staged: () => relaunchAfterStop ? undefined : updates?.staged,
   },
@@ -410,7 +410,6 @@ function dispatchMenuAction(action: DesktopMenuAction): void {
 }
 
 let updates: ReturnType<typeof createDesktopUpdates>;
-
 let updateStatus: UpdateStatus = null;
 function sendUpdateStatus() {
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -960,6 +959,7 @@ function createUpdates() {
   }
 
   return createDesktopUpdates({
+    initialize: initializeUpdates,
     logger: diagnostics.logger.updater,
     macLocation: async () => (await import('./macInstall.ts')).macInstallEligibility(process.execPath, () => (app as typeof app & { isInApplicationsFolder(): boolean }).isInApplicationsFolder()),
     report(event) {
@@ -1149,7 +1149,9 @@ void app.whenReady().then(async () => {
   if (performanceTracker) {
     app.on('will-quit', startMemorySampler(performanceTracker, () => app.getAppMetrics(), () => sidecar.readRss()));
   }
-  await Promise.all([openMainWindow(startupPreferences, true), initializeUpdates()]);
+  // Only cross-version confirmations need tracking before the first check.
+  const pendingUpdate = ['pending-update.json', 'pending-update-results.json'].some(file => existsSync(path.join(profile, file)));
+  await Promise.all([openMainWindow(startupPreferences, true), pendingUpdate && initializeUpdates()]);
   if (startupFailed || shutdown.active) return;
   if (cacheDir) {
     flushCompileCache();

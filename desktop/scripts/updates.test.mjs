@@ -23,7 +23,8 @@ import { parse } from 'yaml';
 import JSZip from 'jszip';
 import { guardCanvasLeave } from '../src/canvasLeave.ts';
 import { DesktopSidecarManager, resolveSidecarRuntimeBinary } from '../src/sidecar.ts';
-import { feedUrl, manualInstaller, requirePublisher, requiresUpdate, trustedUpdateUrl, updateReadiness, validPayload } from '../src/updatePolicy.ts';
+import { feedUrl, manualInstaller, requirePublisher, requiresUpdate, trustedUpdateUrl, validPayload } from '../src/updateFeed.ts';
+import { updateReadiness } from '../src/updatePolicy.ts';
 import { createDesktopUpdates, createShutdown, updateErrorCategory as requireUpdateCategory, notificationErrorCategory } from '../src/updates.ts';
 import { createUpdateBanner } from '../src/updateBanner.ts';
 import { prepareInstallUnlessRelaunching } from '../src/relaunch.ts';
@@ -961,7 +962,7 @@ describe('desktop update entry points', () => {
         capture: (event, facts) => (event === 'desktop_startup' ? launches : healthEvents).push({ event, ...facts }),
       }) },
       './updateTracking.ts': startup.tracking
-        ? { then: resolve => startup.tracking.promise.then(resolve) }
+        ? { then: (resolve, reject) => startup.tracking.promise.then(resolve, reject) }
         : { createUpdateTracking: () => ({ report() {}, flush() {} }) },
       './sidecar.ts': { DesktopSidecarManager: class {
         constructor(options) {

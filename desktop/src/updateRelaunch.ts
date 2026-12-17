@@ -1,3 +1,4 @@
+import { isUiUrl } from './window-security.ts';
 import type { Updater } from './updates.ts';
 import { viewPaths } from './relaunchRoute.ts';
 import { findActivation, type Activation } from './activation.ts';
@@ -33,6 +34,12 @@ export function save(profile: string, target: string, route: string | Activation
     return false;
   }
   return true;
+}
+
+export function saveRestart(profile: string, target: string, pending: Activation[], win: Electron.BrowserWindow | null, origin: string | null) {
+  if (pending.length) return save(profile, target, pending);
+  const url = win && !win.isDestroyed() && win.webContents.getURL();
+  if (url && isUiUrl(url, origin)) save(profile, target, new URL(url).pathname);
 }
 
 export function consume(profile: string, version: string, isolated: boolean, queue: Activation[], explicitTarget = false) {

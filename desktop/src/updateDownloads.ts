@@ -1,7 +1,7 @@
 import type { Logger } from 'electron-updater';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { feedUrl, trustedUpdateUrl, validPayload, type UpdateChannel } from './updatePolicy.ts';
+import { feedUrl, trustedUpdateUrl, validPayload, type UpdateChannel } from './updateFeed.ts';
 import type { Updater } from './updates.ts';
 export { createUpdatePrompts } from './updatePrompts.ts';
 

@@ -129,6 +129,44 @@ test('each four-hour poll draws fresh jitter up to fifteen minutes either way', 
 });
 
 export function installTests({ nsisFixture, readyFixture, readyOffer, tick, desktopFixture }) {
+  test('tracking loads on first check or immediately for pending cross-version receipts', async t => {
+    for (const marker of [undefined, 'pending-update.json', 'pending-update-results.json']) {
+      let initialized = 0;
+      const tracking = { promise: Promise.resolve({ createUpdateTracking() {
+        initialized++;
+        return { report() {}, flush() {} };
+      } }) };
+      const previousHome = await mkdtemp(path.join(os.tmpdir(), 'opentv-cold-'));
+      t.after(() => rm(previousHome, { recursive: true, force: true }));
+      if (marker) {
+        const { mkdir, writeFile } = await import('node:fs/promises');
+        const profile = path.join(previousHome, 'appData', 'OpenTV');
+        await mkdir(profile, { recursive: true });
+        await writeFile(path.join(profile, marker), '{}');
+      }
+      const f = await readyFixture(t, 'darwin', 'unsupported', { previousHome, tracking });
+      assert.equal(initialized, marker ? 1 : 0);
+      f.result.resolve(readyOffer);
+      await f.updates.check('startup');
+      assert.equal(f.updates.staged.target, '0.1.1');
+      assert.equal(initialized, 1);
+    }
+  });
+
+  test('a tracking import failure leaves updates usable and retries next time', async t => {
+    let attempts = 0;
+    const tracking = { get promise() {
+      if (++attempts === 1) return Promise.reject(new Error('missing chunk'));
+      return Promise.resolve({ createUpdateTracking: () => ({ report() {}, flush() {} }) });
+    } };
+    const f = await readyFixture(t, 'darwin', 'unsupported', { tracking });
+    f.result.resolve(readyOffer);
+    await f.updates.check('startup');
+    assert.equal(f.updates.staged.target, '0.1.1');
+    await f.updates.check('scheduled');
+    assert.equal(attempts, 2);
+  });
+
   test('a retry after timeout ignores the old NSIS response and checks again for withdrawal', async t => {
     const { updates, updater, url, sha512 } = await nsisFixture(t);
     await updates.check('startup');
@@ -780,4 +818,59 @@ test('automatic preflight reports non-network failures before restoring the runn
   await shutdown.quit(async () => true);
   assert.equal(shutdown.active, false);
   assert.deepEqual(events, [{ type: 'install_finished', target: '1.2.3', mode: 'quit', outcome: 'failure', error_category: 'signature' }]);
+});
+
+test('the first check loads the update engine once, surfaces a failed import and retries on demand', async () => {
+  let imports = 0;
+  let checks = 0;
+  const notices = [];
+  const status = [];
+  const logs = [];
+  const updater = Object.assign(new EventEmitter(), {
+    async checkForUpdates() {
+      checks++;
+      return { isUpdateAvailable: true, updateInfo: { version: '1.2.3' }, downloadPromise: Promise.resolve() };
+    },
+  });
+  const updates = createDesktopUpdates({
+    packaged: true, platform: 'win32', env: {}, load: async () => updater,
+    logger: { error: text => logs.push(text), info() {}, warn() {} },
+    status: value => status.push(value), notify: async notice => notices.push(notice), showReady() {},
+  }, async () => {
+    if (++imports === 1) throw new Error('missing chunk /Users/private');
+    return import('../src/updateEngine.ts');
+  });
+  assert.equal(imports, 0);
+  const first = updates.check('startup');
+  assert.equal(updates.check('manual'), first);
+  await first;
+  assert.equal(imports, 1);
+  assert.equal(checks, 0);
+  assert.deepEqual(notices, ['failed']);
+  assert.deepEqual(status.at(-1), { failure: 'other' });
+  assert.equal(logs.length, 1);
+  assert.doesNotMatch(logs[0], /private/);
+  assert.equal(updates.manual, false);
+  await updates.check('scheduled');
+  assert.equal(updates.staged.target, '1.2.3');
+  assert.equal((await updates.prepareInstall('quit')).status, 'ready');
+  assert.equal(imports, 2);
+  assert.equal(checks, 2);
+  assert.equal(updater.autoInstallOnAppQuit, true);
+});
+
+test('shutdown during the first import cannot start a late download', async () => {
+  for (const mode of ['quit', 'relaunch']) {
+    const gate = Promise.withResolvers();
+    let loads = 0;
+    const updates = createDesktopUpdates({
+      packaged: true, platform: 'win32', env: {}, load: async () => { loads++; return new EventEmitter(); },
+    }, () => gate.promise);
+    const first = updates.check('startup');
+    if (mode === 'quit') assert.equal((await updates.prepareInstall('quit')).status, 'withdrawn');
+    else updates.prepareRelaunch();
+    gate.resolve(await import('../src/updateEngine.ts'));
+    await first;
+    assert.equal(loads, 0);
+  }
 });
