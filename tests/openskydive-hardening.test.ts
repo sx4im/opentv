@@ -356,3 +356,17 @@ test('explicit speech checks use POST availability even behind a 405 or HTML lan
   const status = await response.json() as { whisperReady: boolean; sensevoiceReady: boolean };
   assert.deepEqual([status.sensevoiceReady, status.whisperReady], [false, true]);
 });
+
+test('generic validation errors do not identify a recognizer but an audio field error does', async t => {
+  t.after(() => { upstream = undefined; });
+  const routes = voiceCompanionRoutes();
+  for (const code of [400, 415, 422]) {
+    upstream = url => url.port === '8081'
+      ? Response.json({ detail: [{ type: 'missing', loc: ['body', 'audio'] }] }, { status: 422 })
+      : Response.json({ error: 'bad request' }, { status: code });
+    const status = await (await routes.request('/status', { method: 'POST' })).json() as {
+      sensevoiceReady: boolean; whisperReady: boolean;
+    };
+    assert.deepEqual([status.sensevoiceReady, status.whisperReady], [true, false]);
+  }
+});

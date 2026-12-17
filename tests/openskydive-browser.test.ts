@@ -15,7 +15,7 @@ declare global {
     speech: {
       sensevoiceReady: boolean; whisperReady: boolean; streamingAsrReady: boolean;
       checkMethod?: string; status: number; transcribe: number; microphones: number; stopped: number;
-      socketAvailable?: boolean; response: number; speak(): void; partial(text: string): void; turns: string[];
+      socketClosed?: boolean; socketAvailable?: boolean; response: number; speak(): void; partial(text: string): void; turns: string[];
     };
   }
 }
@@ -237,7 +237,7 @@ async function openLocalMic(t: TestContext, engine: 'stream' | 'local') {
           partial = text => this.onmessage?.({ data: JSON.stringify({ type: 'partial', text }) });
           queueMicrotask(() => (window.speech.socketAvailable ?? speech.streamingAsrReady) ? this.onopen?.() : this.onerror?.());
         }
-        close() {}
+        close() { window.speech.socketClosed = true; }
       },
     });
   }, engine);
@@ -352,5 +352,18 @@ test('a working ASR WebSocket can upgrade even when the HTTP status probe failed
   await page.click('.otv-sk-circle-btn.is-mic');
   await page.waitForSelector('.otv-sk-pill.is-listening, .otv-sk-meta[role="status"]');
   assert.match(await page.$eval('.otv-sk-sub', el => el.textContent), /Zipformer/);
+  assert.deepEqual(errors, []);
+});
+
+test('cancelling a pending microphone permission request closes the ASR socket immediately', micTest, async t => {
+  const { page, errors } = await openLocalMic(t, 'stream');
+  await page.evaluate(() => {
+    window.speech.streamingAsrReady = true;
+    navigator.mediaDevices.getUserMedia = () => new Promise(() => { window.speech.microphones++; });
+  });
+  await page.click('.otv-sk-circle-btn.is-mic');
+  await page.waitForFunction(() => window.speech.microphones === 1);
+  await page.click('.otv-sk-circle-btn.is-stop');
+  assert.equal(await page.evaluate(() => window.speech.socketClosed), true);
   assert.deepEqual(errors, []);
 });
