@@ -4,6 +4,7 @@ export const en = {
     model: 'Speech model needed',
     setup: 'Set up a model in Settings →',
     checking: 'Checking speech recognition…',
+    microphone: 'Check microphone access',
     unreachable: 'Check failed. Try again.',
   },
   agentFeedback: {

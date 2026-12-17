@@ -20,7 +20,7 @@ export interface VoiceStatus {
 }
 
 export function useVoiceInput(engine: OpenSkydiveSttEngine, locale: string) {
-  const [micNotice, setMicNotice] = useState<'checking' | 'model' | 'unreachable' | null>(null);
+  const [micNotice, setMicNotice] = useState<'checking' | 'model' | 'unreachable' | 'microphone' | null>(null);
   const micStartRef = useRef<AbortController | null>(null);
   const cancelStart = useCallback(() => {
     micStartRef.current?.abort();

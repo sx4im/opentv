@@ -4,6 +4,7 @@ export const zh = {
     model: '需要语音识别模型',
     setup: '前往设置下载或配置 →',
     checking: '正在检查语音识别…',
+    microphone: '请检查麦克风和录音权限',
     unreachable: '无法检查语音识别，请重试',
   },
   agentFeedback: {

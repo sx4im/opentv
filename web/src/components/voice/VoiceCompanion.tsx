@@ -2035,7 +2035,7 @@ export function VoiceCompanion() {
     setEouStatus('已停止收音 · 点击「一键连麦」或按 ⌥Space');
   }, [cancelSpeculative, cancelStart, clearBrowserTimers, setMicNotice]);
 
-  const transcribeCurrentBuffer = useCallback(async (): Promise<{ text: string; ms: number } | null> => {
+  const transcribeCurrentBuffer = useCallback(async (purpose: 'speech' | 'polish' = 'speech'): Promise<{ text: string; ms: number } | null> => {
     const ctx = audioCtxRef.current;
     if (!ctx || chunksRef.current.length === 0) return { text: '', ms: 0 };
     const pcm = resampleToInt16(chunksRef.current, ctx.sampleRate);
@@ -2044,6 +2044,7 @@ export function VoiceCompanion() {
     const res = await voiceApi.transcribeVoice(wav);
     if (ctx !== audioCtxRef.current) return null;
     if (res.status === 503) {
+      if (purpose === 'polish') return null;
       stopMic();
       setLiveTranscript('');
       setMicNotice('model');
@@ -2397,7 +2398,8 @@ export function VoiceCompanion() {
   const startStreamingAsr = useCallback(async (status: VoiceStatus, signal: AbortSignal) => {
     let socket: WebSocket | undefined;
     try {
-      const ws = socket = await connectStreamingAsr(status.streamingAsrWsUrl);
+      const ws = await connectStreamingAsr(status.streamingAsrWsUrl);
+      socket = ws;
       const { stream, ctx, source, processor } = await openVoiceCapture(signal);
       micDesiredRef.current = true;
       wsRef.current = ws;
@@ -2435,11 +2437,13 @@ export function VoiceCompanion() {
       };
 
       // Polish buffered utterance through local SenseVoice (~60ms) when nothing has been consumed mid-stream yet.
+      let canPolish = status.sensevoiceReady;
       const polishWithSenseVoice = async (fallbackText: string): Promise<string> => {
-        if (consumedLengthRef.current > 0) return fallbackText;
-        if (!status.sensevoiceReady || chunksRef.current.length < 4) return fallbackText;
+        if (!canPolish || consumedLengthRef.current > 0 || chunksRef.current.length < 4) return fallbackText;
         try {
-          const text = (await transcribeCurrentBuffer())?.text;
+          const result = await transcribeCurrentBuffer('polish');
+          if (!result) canPolish = false;
+          const text = result?.text;
           return text && text.trim().length >= 2 ? text.trim() : fallbackText;
         } catch {
           return fallbackText;
@@ -2742,6 +2746,10 @@ export function VoiceCompanion() {
     } catch {
       socket?.close();
       if (signal.aborted) return;
+      if (socket) {
+        setMicNotice('microphone');
+        return;
+      }
       if (!status.sensevoiceReady && !status.whisperReady) {
         setMicNotice('model');
         return;
@@ -3036,6 +3044,7 @@ export function VoiceCompanion() {
     (needsModel && voiceCopy.setup) ||
     (micNotice === 'checking' && voiceCopy.checking) ||
     (micNotice === 'unreachable' && voiceCopy.unreachable) ||
+    (micNotice === 'microphone' && voiceCopy.microphone) ||
     liveTranscript ||
     (phase === 'acting' || phase === 'waiting_eou'
       ? eouStatus
