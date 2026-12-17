@@ -4050,7 +4050,7 @@ ${choiceHint}
     localImagePaths: string[] = [],
   ): Promise<void> {
     const canonicalAgentId = resolveAgentIdAlias(session.agentId);
-    const bin = await resolveDiscoveredAgentBinary(canonicalAgentId, this.autoDetect());
+    const bin = await resolveDiscoveredAgentBinary(canonicalAgentId, this.autoDetect);
     const selectedAgent = async () => this.autoDetect()
       ? (await discoverLocalAgents()).find(agent => agent.id === canonicalAgentId) : inspectLocalAgent(canonicalAgentId);
     if (!bin) {

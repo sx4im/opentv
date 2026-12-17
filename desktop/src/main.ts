@@ -601,11 +601,11 @@ function registerIpc(): void {
     iconPath: resolveDesktopIconPath, focusMain: focusMainWindow,
   };
   for (const name of ['get-native-permissions', 'open-permission-guide', 'close-permission-guide', 'relaunch-app', 'capture-window', 'cursor-overlay']) {
-    ipcMain.handle('opentv:' + name, (event, ...args) => guideAllowed(event, name) ? loadPermissionGuide().then<unknown>(mod => name !== 'relaunch-app'
+    ipcMain.handle('opentv:' + name, (event, ...args) => guideAllowed(event, name) ? loadPermissionGuide().then<unknown>(mod => !guideAllowed(event, name) ? undefined : name !== 'relaunch-app'
       ? mod.handlePermissionIpc(guideHost, name, event, args) : (mod.closePermissionGuideWindow(), requestRelaunch(mainWindow))) : undefined);
   }
   ipcMain.on?.('opentv:start-app-drag', event => {
-    if (guideAllowed(event, 'start-app-drag')) void loadPermissionGuide().then(mod => mod.handlePermissionIpc(guideHost, 'start-app-drag', event, []));
+    if (guideAllowed(event, 'start-app-drag')) void loadPermissionGuide().then(mod => voiceEnabled() && mod.handlePermissionIpc(guideHost, 'start-app-drag', event, []));
   });
 
   handle(
@@ -797,9 +797,9 @@ async function createMainWindow(preferences: typeof startupPreferences, initial:
   secureWindow(win, () => sidecarAppUrl, session.defaultSession, url => shell.openExternal(url), {
     enabled: voiceEnabled,
     onPermissionRequest: (permission, callback) =>
-      void loadPermissionGuide().then(mod => mod.answerMediaPermission(permission, callback), () => callback(false)),
+      void loadPermissionGuide().then(mod => voiceEnabled() ? mod.answerMediaPermission(permission, callback) : callback(false), () => callback(false)),
     onDisplayMediaRequest: (_request, callback) =>
-      void loadPermissionGuide().then(mod => mod.pickDisplaySource(callback), () => callback({})),
+      void loadPermissionGuide().then(mod => voiceEnabled() ? mod.pickDisplaySource(callback) : callback({}), () => callback({})),
   });
   mainWindow = win;
   win.webContents.on('did-finish-load', sendUpdateStatus);

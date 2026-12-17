@@ -640,6 +640,12 @@ test('a missing text-node CLI cannot trigger full discovery when automatic scans
     providerId: 'local-agent', model: 'local-agent/codex', messages: [{ role: 'user', content: 'hello' }],
   }), /codex/i);
   assert.equal(scanned, false);
+  const { resolveDiscoveredAgentBinary } = await import('../server/agents/discovery.ts');
+  let enabled = true;
+  const resolving = resolveDiscoveredAgentBinary('codex', () => enabled);
+  enabled = false;
+  assert.equal(await resolving, null);
+  assert.equal(scanned, false);
 });
 
 test('cold starts guard shared MCP H3 setup without blocking diagnostics', async t => {

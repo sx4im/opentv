@@ -938,7 +938,7 @@ describe('desktop update entry points', () => {
       quitAndInstall() { actions.push('restart'); },
     });
     const mocks = {
-      electron,
+      electron, './permissionGuide.ts': startup.guide,
       // The real module snapshots the build host's OPENTV_API_ENV on import.
       '../../shared/api-environment.ts': {
         API_ENV: testApi ? 'test' : 'prod',

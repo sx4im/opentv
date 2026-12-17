@@ -132,6 +132,21 @@ test('only a packaged child can feed runtime policy to the main process', async 
 });
 
 export function testDesktopPolicy(desktopFixture) {
+  test('disabling voice during permission guide import prevents the pending action', async t => {
+    const config = { killSwitches: { openSkydive: true } };
+    const opened = [];
+    const guide = { handlePermissionIpc: (_host, name) => opened.push(name) };
+    const f = await desktopFixture(t, 'win32', false, 'silent', {}, 'system', { config, guide });
+    const open = f.handlers.get('opentv:open-permission-guide');
+    const pending = open(f.event);
+    config.killSwitches.openSkydive = false;
+    await pending;
+    assert.deepEqual(opened, []);
+    config.killSwitches.openSkydive = true;
+    await open(f.event);
+    assert.deepEqual(opened, ['open-permission-guide']);
+  });
+
   test('main applies the initial sidecar snapshot to media permissions and the native required dialog', async t => {
     const f = await desktopFixture(t, 'win32', false, 'silent', {}, 'system', {
       config: { minAppVersion: '0.1.4', killSwitches: { openSkydive: false, autoUpdateDownload: false } },

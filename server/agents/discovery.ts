@@ -2316,7 +2316,7 @@ export async function inspectLocalAgent(
   });
 }
 
-export async function resolveDiscoveredAgentBinary(agentId: string, autoDetect = true): Promise<string | null> {
+export async function resolveDiscoveredAgentBinary(agentId: string, autoDetect = () => true): Promise<string | null> {
   const resolvedId = resolveAgentIdAlias(agentId);
   const cachedHit = cachedAgents?.binMap.get(resolvedId);
   const fresh = cachedAgents && Date.now() - cachedAgents.fetchedAt < MEMORY_CACHE_TTL_MS;
@@ -2328,7 +2328,7 @@ export async function resolveDiscoveredAgentBinary(agentId: string, autoDetect =
     cachedAgents?.binMap.set(resolvedId, direct);
     return direct;
   }
-  if (!autoDetect) {
+  if (!autoDetect()) {
     const custom = (await readCustomAgentsFromConfig()).find(agent => agent.id === resolvedId);
     return custom ? resolveCliBinary(custom.bin) : null;
   }

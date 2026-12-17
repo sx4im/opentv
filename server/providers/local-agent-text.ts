@@ -123,7 +123,7 @@ export async function generateLocalAgentText(
   // so a missing executable never needs to trigger automatic discovery.
   const bin = customBinaryResolverForTests
     ? await customBinaryResolverForTests(canonicalAgentId)
-    : await resolveDiscoveredAgentBinary(canonicalAgentId, false);
+    : await resolveDiscoveredAgentBinary(canonicalAgentId, () => false);
   if (!bin) {
     throw new Error(
       `未检测到本地 Coding Agent "${req.agentId}"，请确认已安装并在 PATH 中，或切换为其他可用模型。`,
