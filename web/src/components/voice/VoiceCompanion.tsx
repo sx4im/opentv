@@ -2744,9 +2744,9 @@ export function VoiceCompanion() {
       source.connect(processor);
       processor.connect(ctx.destination);
     } catch {
-      socket?.close();
       if (signal.aborted) return;
-      if (socket) {
+      if (socket?.readyState === WebSocket.OPEN) {
+        socket.close();
         setMicNotice('microphone');
         return;
       }

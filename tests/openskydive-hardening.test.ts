@@ -304,12 +304,13 @@ test('an unrelated landing page does not provide local speech recognition', asyn
 
 test('an explicit start detects POST-only speech without sending audio or probing on drawer refresh', async t => {
   t.after(() => { upstream = undefined; });
-  const posts: (BodyInit | null | undefined)[] = [];
+  const posts: [string, FormDataEntryValue][][] = [];
   upstream = (url, init) => {
     if (url.port !== '8080' || url.pathname !== '/v1/audio/transcriptions') return undefined;
     if (init?.method !== 'POST') return new Response(null, { status: 404 });
-    posts.push(init.body);
-    return init.body ? Response.json({ text: 'hello' }) : Response.json({ error: 'missing file' }, { status: 422 });
+    assert.ok(init.body instanceof FormData);
+    posts.push([...init.body.entries()]);
+    return init.body.has('file') ? Response.json({ text: 'hello' }) : Response.json({ error: 'missing file' }, { status: 422 });
   };
   const routes = voiceCompanionRoutes();
   await routes.request('/status');
@@ -317,7 +318,7 @@ test('an explicit start detects POST-only speech without sending audio or probin
   const check = await routes.request('/status', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
   assert.equal(check.status, 200);
   assert.equal((await check.json() as { whisperReady: boolean }).whisperReady, true);
-  assert.deepEqual(posts, [undefined]);
+  assert.deepEqual(posts, [[['model', 'whisper-1']]]);
   const result = await routes.request('/transcribe', {
     method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: new Uint8Array(128),
   });

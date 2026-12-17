@@ -1165,8 +1165,8 @@ export function voiceCompanionRoutes(providers?: ProviderService): Hono {
     // One unavailable service must not delay or invalidate the other probes.
     const probes = await Promise.allSettled([
       probeVoiceService(STREAMING_ASR_URL, 'stream', fetch),
-      probeVoiceService(SENSEVOICE_URL, 'transcription', fetch, starting),
-      probeVoiceService(WHISPER_URL, 'transcription', fetch, starting),
+      probeVoiceService(SENSEVOICE_URL, 'sensevoice', fetch, starting),
+      probeVoiceService(WHISPER_URL, 'whisper', fetch, starting),
       probeVoiceService(LIVEKIT_EOU_URL, 'health', fetch),
       probeVoiceService(DEXTER_URL, 'health', fetch),
     ]);
