@@ -341,3 +341,18 @@ test('a catch-all JSON response does not authorize microphone capture on explici
   const status = await response.json() as { whisperReady: boolean; sensevoiceReady: boolean };
   assert.deepEqual([status.whisperReady, status.sensevoiceReady], [false, false]);
 });
+
+test('explicit speech checks use POST availability even behind a 405 or HTML landing page', async t => {
+  t.after(() => { upstream = undefined; });
+  upstream = (url, init) => {
+    if (url.port === '8081') return init?.method === 'POST'
+      ? new Response(null, { status: 503 }) : new Response(null, { status: 405, headers: { Allow: 'POST' } });
+    if (url.port === '8080') return init?.method === 'POST'
+      ? Response.json({ error: 'missing file' }, { status: 400 })
+      : new Response('<html>Welcome</html>', { headers: { 'Content-Type': 'text/html' } });
+    return undefined;
+  };
+  const response = await voiceCompanionRoutes().request('/status', { method: 'POST' });
+  const status = await response.json() as { whisperReady: boolean; sensevoiceReady: boolean };
+  assert.deepEqual([status.sensevoiceReady, status.whisperReady], [false, true]);
+});
