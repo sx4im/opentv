@@ -285,6 +285,7 @@ export function createDesktopUpdates({
     const ready = updater;
     let armed = false;
     let offline = false;
+    let reason: 'withdrawn' | 'location' | 'offline' | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       if (!ready) return { status: 'withdrawn' };
@@ -298,23 +299,36 @@ export function createDesktopUpdates({
       ]);
       if (!fresh) {
         offline = true;
+        reason = 'offline';
         return { status: 'offline', error: new Error('Update check offline') };
       }
       if (!fresh.isUpdateAvailable || fresh.updateInfo.version !== downloaded || payloadIdentity(fresh.updateInfo) !== payloads) {
+        reason = 'withdrawn';
         return { status: 'withdrawn' };
       }
-      if (platform === 'darwin' && macLocation && await macLocation() !== 'applications') return { status: 'move' };
-      if (platform === 'darwin' && !await verifyMacUpdate(nativeMacUpdater)) return { status: 'withdrawn' };
+      if (platform === 'darwin') {
+        const location = await macLocation?.();
+        if (location && location !== 'applications') {
+          reason = 'location';
+          return { status: 'move' };
+        }
+        if (!await verifyMacUpdate(nativeMacUpdater)) {
+          reason = 'withdrawn';
+          return { status: 'withdrawn' };
+        }
+      }
       ready.autoInstallOnAppQuit = true;
       armed = true;
       return { status: 'ready' };
     } catch (error) {
       offline = updateErrorCategory(error) === 'network';
+      if (offline) reason = 'offline';
       return { status: offline ? 'offline' : 'failed', error };
     } finally {
       clearTimeout(timer);
       if (!armed) {
         if (mode === 'restart') closing = false;
+        if (reason) report?.({ type: 'install_skipped', target: downloaded, reason });
         if (downloaded && !offline) invalidate();
       }
     }
@@ -380,11 +394,13 @@ export function createDesktopUpdates({
     const canInstall = (platform === 'darwin' && await (developerId ??= signed())) || (platform === 'win32' && !portable);
     if (!canInstall && !portable && !(platform === 'linux' && env.APPIMAGE)) return 'unsupported';
 
-    if (platform === 'darwin' && macLocation && await macLocation() !== 'applications') {
+    const location = platform === 'darwin' ? await macLocation?.() : undefined;
+    if (location && location !== 'applications') {
+      report?.({ type: 'install_skipped', reason: 'location', install_location: location });
       if (downloaded) invalidate();
       return 'move';
     }
-    const check = { trigger, metadata_only: !canInstall || Boolean(downloaded) };
+    const check = { trigger, ...(location && { install_location: location }), metadata_only: !canInstall || Boolean(downloaded) };
     report?.({ type: 'check_started', ...check });
     let result;
     try {

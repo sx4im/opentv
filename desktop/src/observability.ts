@@ -131,7 +131,9 @@ export function startDiagnostics(options: {
       }, parent);
       if (result.canceled || !result.filePath) return;
       const sidecar = await options.archive(client).catch(() => undefined);
-      const data = await createDesktopArchive({ logs, crashDumps, includeMemory, incidentId: incident, version, channel, gpu, marker: snapshot, sidecar });
+      const shipIt = process.platform === 'darwin' ? path.join(app.getPath('home'), 'Library', 'Caches',
+        channel === 'stable' ? 'io.opentv.desktop.ShipIt' : 'io.opentv.desktop.candidate.ShipIt', 'ShipIt_stderr.log') : undefined;
+      const data = await createDesktopArchive({ shipIt, logs, crashDumps, includeMemory, incidentId: incident, version, channel, gpu, marker: snapshot, sidecar });
       await writeFile(result.filePath, data, { mode: 0o600 });
     } catch {
       if (!parent?.isDestroyed()) dialog.showErrorBox('OpenDesign TV', t.saveDiagnosticsFailed);

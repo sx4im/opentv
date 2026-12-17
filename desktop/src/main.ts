@@ -254,9 +254,9 @@ app.on('quit', () => health?.end());
 const performanceTracker = !candidate && updateChannel === 'stable' ? tracker : undefined;
 let updateTracking: ReturnType<typeof createUpdateTracking> | undefined;
 async function initializeUpdates() {
-  if (!performanceTracker) return;
+  if (!tracker || updateChannel === 'none' || API_ENV === 'test') return;
   const { createUpdateTracking } = await import('./updateTracking.ts');
-  updateTracking = createUpdateTracking(appRoot, profile, app.getVersion(), performanceTracker);
+  updateTracking = createUpdateTracking(appRoot, profile, app.getVersion(), tracker, updateChannel);
 }
 
 let observedHome = false;

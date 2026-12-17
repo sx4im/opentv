@@ -1,3 +1,4 @@
+import './helpers/update-telemetry.ts';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -63,7 +64,6 @@ import {
   UI_CLICK_REGISTRY,
   UI_VIEW_REGISTRY,
 } from '../shared/tracking-registry.ts';
-
 const execFileAsync = promisify(execFile);
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);

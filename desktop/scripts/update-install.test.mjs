@@ -198,4 +198,29 @@ export function installTests({ nsisFixture, readyFixture, readyOffer, tick, desk
     assert.deepEqual(states.at(-1), { failure: 'disk' });
     stop();
   });
+
+  test('packaged test channel reports download facts and offline skips without reporting install start', async t => {
+    const f = await readyFixture(t, 'darwin', 'unsupported', { channel: 'test' });
+    f.result.resolve(readyOffer);
+    await f.updates.check('startup');
+    assert.equal(f.reports[0]?.install_location, 'applications');
+    assert.ok(f.reports.some(e => e.type === 'download_finished'));
+    f.updater.checkForUpdates = async () => { throw new Error('offline'); };
+    await f.updates.prepareInstall('quit');
+    assert.deepEqual(f.reports.at(-1), { type: 'install_skipped', target: '0.1.1', reason: 'offline' });
+  });
 }
+
+test('ShipIt diagnostics only include categorized signals in the last 64 KiB', async t => {
+  const { createDesktopArchive } = await import('../src/diagnostics.ts');
+  const { default: JSZip } = await import('jszip');
+  const { mkdtemp, writeFile, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const logs = await mkdtemp(path.join(tmpdir(), 'shipit-'));
+  t.after(() => rm(logs, { recursive: true, force: true }));
+  const shipIt = path.join(logs, 'ShipIt_stderr.log');
+  await writeFile(shipIt, 'signature error\n' + 'x'.repeat(65536) + '\nPermission denied /Users/Secret\nprivate key\n');
+  const data = await createDesktopArchive({ logs, crashDumps: logs, shipIt, includeMemory: false, incidentId: 'test', version: '0.1.4', channel: 'stable' });
+  const zip = await JSZip.loadAsync(data);
+  assert.equal(await zip.file('logs/ShipIt_stderr.log')?.async('string'), 'permission');
+});
