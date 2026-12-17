@@ -1158,21 +1158,21 @@ async function planTurnWithCloudRouter(input: {
 
 async function probeVoiceService(endpoint: string, kind: 'transcription' | 'stream' | 'health', request: typeof fetch, starting = false) {
   const signal = AbortSignal.timeout(800);
-  const route = await request(kind === 'transcription' ? endpoint : `${endpoint}/`, { signal });
-  // Upgrade-only WebSocket servers reject ordinary HTTP requests.
-  if (kind === 'stream') return route.ok || route.status === 426;
-  if (kind === 'health') return route.ok;
-  const isHtml = (response: Response) => /text\/html|application\/xhtml/i.test(response.headers.get('content-type') ?? '');
-  // A GET can hit a catch-all or return 404 on a POST-only router. On start
-  // only, check for missing-input validation without sending audio or following redirects.
-  if (starting && (route.status === 404 || (route.ok && !isHtml(route)))) {
-    const check = await request(endpoint, { method: 'POST', signal, redirect: 'error' });
-    if (isHtml(check)) return false;
-    if ([400, 415, 422].includes(check.status)) return true;
-    return check.ok && typeof (await check.json())?.text === 'string';
+  if (kind !== 'transcription') {
+    const service = await request(`${endpoint}/`, { signal });
+    return service.ok || (kind === 'stream' && service.status === 426);
+  }
+  // GET can hit an unrelated landing page or miss a POST-only route. On
+  // explicit start check for missing-input validation without sending audio.
+  const route = await request(endpoint, { method: starting ? 'POST' : 'GET', signal, redirect: 'error' });
+  const html = /text\/html|application\/xhtml/i.test(route.headers.get('content-type') ?? '');
+  if (starting) {
+    if (html) return false;
+    if ([400, 415, 422].includes(route.status)) return true;
+    return route.ok && typeof (await route.json())?.text === 'string';
   }
   const allow = route.headers.get('allow');
-  return (route.ok && !isHtml(route)) || (route.status === 405 && (!allow || /\bPOST\b/i.test(allow)));
+  return (route.ok && !html) || (route.status === 405 && (!allow || /\bPOST\b/i.test(allow)));
 }
 
 export function voiceCompanionRoutes(providers?: ProviderService): Hono {
