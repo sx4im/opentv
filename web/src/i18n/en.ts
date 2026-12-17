@@ -1,4 +1,11 @@
 export const en = {
+  voiceCompanion: {
+    expand: 'Click to expand · Drag to move · Double-click to reset position',
+    model: 'Speech model needed',
+    setup: 'Set up a model in Settings →',
+    checking: 'Checking speech recognition…',
+    unreachable: 'Check failed. Try again.',
+  },
   agentFeedback: {
     destinationChanged: 'The canvas or session changed. Return to the original conversation to continue.',
     modelsFailed: 'Failed to load models.',

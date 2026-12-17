@@ -1,4 +1,11 @@
 export const zh = {
+  voiceCompanion: {
+    expand: '点击展开面板 · 按住拖动位置 · 双击回到顶部居中',
+    model: '需要语音识别模型',
+    setup: '前往设置下载或配置 →',
+    checking: '正在检查语音识别…',
+    unreachable: '无法检查语音识别，请重试',
+  },
   agentFeedback: {
     destinationChanged: '画布或会话已变更，请返回原对话后继续。',
     modelsFailed: '模型列表加载失败。',
