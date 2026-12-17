@@ -576,6 +576,7 @@ async function runLiveKitEou(
     if (!res.ok) return null;
     return (await res.json()) as { probability: number; threshold: number; complete: boolean; ms: number };
   } catch {
+    // fail-open: The caller estimates end of speech locally when LiveKit is offline.
     return null;
   }
 }
@@ -941,6 +942,7 @@ async function runLocalMlxEou(transcript: string): Promise<{ ready: string; wait
       waiting: Boolean(parsed.waiting),
     };
   } catch {
+    // fail-open: Ignore an invalid speculative split and keep the original utterance for turn planning.
     return null;
   }
 }
@@ -1154,47 +1156,33 @@ async function planTurnWithCloudRouter(input: {
   };
 }
 
+async function probeVoiceService(endpoint: string, kind: 'transcription' | 'stream' | 'health', request: typeof fetch) {
+  const signal = AbortSignal.timeout(800);
+  const url = kind === 'transcription' ? new URL(endpoint).origin : endpoint;
+  const root = await request(`${url}/`, { signal });
+  // Upgrade-only WebSocket servers reject ordinary HTTP requests.
+  if (kind === 'stream') return root.ok || root.status === 426;
+  if (kind !== 'transcription' || ![404, 405].includes(root.status)) return root.ok;
+  // A POST-only ASR route can exist without a landing page. Never send test audio.
+  const route = await request(endpoint, { signal });
+  const allow = route.headers.get('allow');
+  return route.ok || (route.status === 405 && (!allow || /\bPOST\b/i.test(allow)));
+}
+
 export function voiceCompanionRoutes(providers?: ProviderService): Hono {
   const routes = new Hono();
 
   routes.get('/status', async (c) => {
-    let streamingAsrReady = false;
-    let sensevoiceReady = false;
-    let whisperReady = false;
-    let livekitEouReady = false;
-    let dexterReady = false;
-    try {
-      const res = await fetch(`${STREAMING_ASR_URL}/`, { signal: AbortSignal.timeout(800) });
-      streamingAsrReady = res.ok;
-    } catch {
-      streamingAsrReady = false;
-    }
-    try {
-      const origin = new URL(SENSEVOICE_URL).origin;
-      const res = await fetch(`${origin}/`, { signal: AbortSignal.timeout(800) });
-      sensevoiceReady = res.ok;
-    } catch {
-      sensevoiceReady = false;
-    }
-    try {
-      const origin = new URL(WHISPER_URL).origin;
-      const res = await fetch(`${origin}/`, { signal: AbortSignal.timeout(800) });
-      whisperReady = res.ok;
-    } catch {
-      whisperReady = false;
-    }
-    try {
-      const res = await fetch(`${LIVEKIT_EOU_URL}/`, { signal: AbortSignal.timeout(800) });
-      livekitEouReady = res.ok;
-    } catch {
-      livekitEouReady = false;
-    }
-    try {
-      const res = await fetch(`${DEXTER_URL}/`, { signal: AbortSignal.timeout(800) });
-      dexterReady = res.ok;
-    } catch {
-      dexterReady = false;
-    }
+    // One unavailable service must not delay or invalidate the other probes.
+    const probes = await Promise.allSettled([
+      probeVoiceService(STREAMING_ASR_URL, 'stream', fetch),
+      probeVoiceService(SENSEVOICE_URL, 'transcription', fetch),
+      probeVoiceService(WHISPER_URL, 'transcription', fetch),
+      probeVoiceService(LIVEKIT_EOU_URL, 'health', fetch),
+      probeVoiceService(DEXTER_URL, 'health', fetch),
+    ]);
+    const [streamingAsrReady, sensevoiceReady, whisperReady, livekitEouReady, dexterReady] =
+      probes.map(probe => probe.status === 'fulfilled' && probe.value);
     const locale = c.req.query('locale');
     const localMlxReady = await isLocalMlxAvailable();
     const amrReady = Boolean(resolveVoiceAmrConfig());
@@ -1410,7 +1398,7 @@ export function voiceCompanionRoutes(providers?: ProviderService): Hono {
         return c.json({ text, ms: Math.round(performance.now() - t0), engine: 'sensevoice' });
       }
     } catch {
-      // Fall back to local Whisper server if SenseVoice is not running.
+      // fail-open: Whisper can still transcribe when the optional SenseVoice service is offline.
     }
 
     const outbound = new FormData();
@@ -1424,7 +1412,7 @@ export function voiceCompanionRoutes(providers?: ProviderService): Hono {
         signal: AbortSignal.timeout(10_000),
       });
       if (!res.ok) {
-        return c.json({ error: `whisper HTTP ${res.status}`, text: '' }, 502);
+        return c.json({ error: `whisper HTTP ${res.status}`, text: '' }, res.status === 503 ? 503 : 502);
       }
       const data = (await res.json()) as { text?: string };
       const text = cleanWhisperText(data.text || '');

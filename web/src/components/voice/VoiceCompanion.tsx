@@ -2804,7 +2804,7 @@ export function VoiceCompanion() {
     );
   }, [browserSttAvailable, isZh, micOn, stopMic, sttEngine]);
 
-  // Global shortcuts: Option+Space toggles mic, Double-Esc emergency stop.
+  const micActive = micOn || micNotice === 'checking';
   useEffect(() => {
     const onKeyDown = (ev: KeyboardEvent) => {
       if (ev.defaultPrevented || ev.repeat) return;
@@ -2818,7 +2818,7 @@ export function VoiceCompanion() {
           writeOpenSkydivePrefs({ collapsed: false });
         }
         setOpen(true);
-        if (micOn) stopMic();
+        if (micActive) stopMic();
         else void startMic();
         return;
       }
@@ -2826,7 +2826,7 @@ export function VoiceCompanion() {
         // The first active Esc can end driving or dismiss the last confirmation.
         const now = performance.now();
         const doubleEscape = lastEscAtRef.current !== null && now - lastEscAtRef.current < 450;
-        if (!doubleEscape && !micOn && !isDrivingRef.current && !pendingConfirm) {
+        if (!doubleEscape && !micActive && !isDrivingRef.current && !pendingConfirm) {
           lastEscAtRef.current = null;
           return;
         }
@@ -2858,7 +2858,7 @@ export function VoiceCompanion() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isZh, micOn, pendingConfirm, pillCollapsed, pillHidden, startMic, stopMic]);
+  }, [isZh, micActive, pendingConfirm, pillCollapsed, pillHidden, startMic, stopMic]);
 
   useEffect(() => stopMic, [stopMic]);
 
@@ -3274,10 +3274,10 @@ export function VoiceCompanion() {
               type="button"
               variant="ghost"
               size="xs"
-              className={`otv-sk-circle-btn otv-tip-below ${micOn ? 'is-stop' : 'is-mic'}`}
-              onClick={() => (micOn ? stopMic() : void startMic())}
+              className={`otv-sk-circle-btn otv-tip-below ${micActive ? 'is-stop' : 'is-mic'}`}
+              onClick={() => (micActive ? stopMic() : void startMic())}
               data-tip={
-                micOn
+                micActive
                   ? isZh
                     ? '停止收音 · 双击 Esc 急停'
                     : 'Stop listening · Double-Esc emergency stop'
@@ -3285,9 +3285,9 @@ export function VoiceCompanion() {
                     ? '开始语音对话 · ⌥Space'
                     : 'Start voice control · ⌥Space'
               }
-              aria-label={micOn ? (isZh ? '停止收音' : 'Stop listening') : (isZh ? '开始语音对话' : 'Start voice control')}
+              aria-label={micActive ? (isZh ? '停止收音' : 'Stop listening') : (isZh ? '开始语音对话' : 'Start voice control')}
             >
-              {micOn ? (
+              {micActive ? (
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
                   <rect x="5" y="5" width="14" height="14" rx="3" />
                 </svg>
