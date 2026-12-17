@@ -555,7 +555,7 @@ test('startup waits for the initial signed switches before touching detected MCP
   await studio.listen(0, '127.0.0.1');
   const discovery = studio.app.request('/api/agents');
   let delivered = false;
-  const config = studio.app.request('/api/mcp/config').then(result => { delivered = true; return result; });
+  const config = Promise.resolve(studio.app.request('/api/mcp/config')).then(result => { delivered = true; return result; });
   // Offline policy refreshes can outlast the two-second host integration budget.
   await new Promise(resolve => setTimeout(resolve, 2600));
   const premature = delivered;
