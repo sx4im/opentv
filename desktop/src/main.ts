@@ -287,11 +287,11 @@ shutdown = createShutdown(
       () => diagnostics.logger.log('main', 'warn', 'relaunch_after_failed_sidecar_stop'));
   },
   automatic => {
-    if (automatic && (reopenRequested || pending.length)) {
-      // Native staging has committed. Honor a late Dock or canvas activation
-      // by letting Squirrel relaunch the matching version.
-      if (pending.length) relaunch?.save(profile, automatic.target, pending);
-      return automatic.updater.quitAndInstall(true, true);
+    if (automatic !== undefined && (reopenRequested || pending.length)) {
+      // The sidecar has stopped. A rejected ZIP needs the current app back.
+      if (pending.length) relaunch?.save(profile, automatic?.target ?? app.getVersion(), pending);
+      if (automatic) return automatic.updater.quitAndInstall(true, true);
+      app.relaunch({ args: [] });
     }
     app.quit();
   },

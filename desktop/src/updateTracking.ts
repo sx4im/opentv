@@ -166,7 +166,9 @@ export function createUpdateTracking(
   const backlog: object[] = [];
   const attempts = Array.isArray(saved) ? saved.slice(-8) : [];
   const pendingInstall = read(marker);
-  attempts.push(pendingInstall);
+  const submit: (() => void)[] = [];
+  // A crash can leave the same attempt in both files.
+  if (!pendingInstall?.startId || !attempts.some(item => item?.startId === pendingInstall.startId)) attempts.push(pendingInstall);
   for (const pending of attempts) {
     if (!pending || typeof pending !== 'object') continue;
     const target = updateVersion(pending.target);
@@ -181,11 +183,13 @@ export function createUpdateTracking(
       const retryStart = pending.retryStart === true && from !== 'unknown';
       const startId = eventUuid(pending.startId);
       const finishId = eventUuid(pending.finishId);
-      if (retryStart) capture({ type: 'install_started', mode, target }, from, startedAt, from, startedAt, startId);
       const error = category ?? (target !== observed ? 'not_applied' : undefined);
-      capture(error
-        ? { type: 'install_finished', mode, target, outcome: 'failure', error_category: error }
-        : { type: 'install_finished', mode, target, outcome: 'success' }, from, startedAt, observed, observedAt, finishId);
+      submit.push(() => {
+        if (retryStart) capture({ type: 'install_started', mode, target }, from, startedAt, from, startedAt, startId);
+        capture(error
+          ? { type: 'install_finished', mode, target, outcome: 'failure', error_category: error }
+          : { type: 'install_finished', mode, target, outcome: 'success' }, from, startedAt, observed, observedAt, finishId);
+      });
       backlog.push({ target, mode, from, startedAt, observed, observedAt, retryStart, startId, finishId, error_category: error });
     }
   }
@@ -197,6 +201,7 @@ export function createUpdateTracking(
     // attempt. A crash or a null SDK result must not lose the observation.
     if (save(backlog.slice(-8), receipts)) remove();
     sending.set(tracker, receipts);
+    for (const send of submit) send();
     confirming = drain().then(result => {
       if (result?.status === 'confirmed' || !tracker.isActive()) remove(receipts);
       sending.delete(tracker);

@@ -43,7 +43,7 @@ type InstallPreparation =
   | { status: 'offline' | 'failed'; error: unknown };
 
 export function createShutdown(
-  stop: () => Promise<void>, quit: (automatic?: ReturnType<InstallTracking['staged']>) => void, showInstallError: (reason?: InstallPreparation['status']) => void, tracking?: InstallTracking,
+  stop: () => Promise<void>, quit: (automatic?: ReturnType<InstallTracking['staged']> | null) => void, showInstallError: (reason?: InstallPreparation['status']) => void, tracking?: InstallTracking,
   prepareInstall?: (mode: 'quit' | 'restart', beforeNative?: QuitGuard) => Promise<InstallPreparation>,
 ) {
   let quitRequested = false;
@@ -117,7 +117,7 @@ export function createShutdown(
             type: 'install_finished', target: staged.target, mode: 'quit', ...failure(error),
           }));
         }
-        if (committed && staged) return quit(staged);
+        if (committed) return quit(staged ?? null);
         return quit();
       }
 

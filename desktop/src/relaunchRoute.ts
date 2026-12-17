@@ -32,19 +32,20 @@ export function parseOpenTargetArgs(argv: readonly string[]): DesktopOpenTarget 
   };
 }
 
+export const viewPaths: Record<string, string> = {
+  home: '/',
+  projects: '/projects',
+  assets: '/assets',
+  plugins: '/plugins',
+  featured: '/featured',
+  settings: '/settings/providers',
+  canvas: '/',
+};
+
 export function desktopTargetRoute(target: DesktopOpenTarget): string {
   if (target.projectId) {
     const base = `/projects/${encodeURIComponent(target.projectId)}/canvas`;
     return target.canvasId ? `${base}/${encodeURIComponent(target.canvasId)}` : base;
   }
-  const viewPaths: Record<string, string> = {
-    home: '/',
-    projects: '/projects',
-    assets: '/assets',
-    plugins: '/plugins',
-    featured: '/featured',
-    settings: '/settings/providers',
-    canvas: '/',
-  };
   return target.view && Object.hasOwn(viewPaths, target.view) ? viewPaths[target.view] : '/';
 }

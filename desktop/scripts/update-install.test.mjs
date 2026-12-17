@@ -320,6 +320,27 @@ export function installTests({ nsisFixture, readyFixture, readyOffer, tick, desk
     }
   });
 
+  test('a failed native handoff relaunches the current version for a late open request', async t => {
+    const f = await readyFixture(t, 'darwin', 'unsupported');
+    f.app.relaunch = () => f.actions.push('relaunch');
+    f.result.resolve(readyOffer);
+    await f.updates.check('startup');
+    const native = Promise.withResolvers();
+    f.native.checkForUpdates = () => native.resolve();
+    const closed = once(f.window, 'closed');
+    f.window.close();
+    await closed;
+    f.app.emit('window-all-closed');
+    await native.promise;
+    f.app.emit('second-instance', {}, ['exe', '--open-view', 'plugins'], f.home);
+    f.native.emit('error', new Error('signature'));
+    await tick();
+    assert.deepEqual(f.actions.slice(-2), ['relaunch', 'quit']);
+    assert.ok(!f.reports.some(e => e.type === 'install_started'));
+    const reopened = await desktopFixture(t, 'darwin', false, 'unsupported', {}, 'system', { previousHome: f.home });
+    assert.ok(reopened.navigations.some(url => url.endsWith('/plugins')));
+  });
+
   test('update restart restores only the saved canvas path once and respects explicit CLI targets', async t => {
     for (const explicit of [false, true]) {
       const f = await readyFixture(t, 'darwin', 'unsupported');

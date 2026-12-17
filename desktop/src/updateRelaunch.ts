@@ -1,3 +1,4 @@
+import { viewPaths } from './relaunchRoute.ts';
 import { findActivation, type Activation } from './activation.ts';
 import { lstatSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
@@ -47,7 +48,8 @@ export function consume(profile: string, version: string, isolated: boolean, que
       if (typeof item?.file === 'string' && path.isAbsolute(item.file) && typeof item.stamp === 'string') {
         const existing = findActivation([item.file], isolated);
         if (existing && 'file' in existing && fileStamp(existing.file) === item.stamp) restored.push(existing);
-      } else if (typeof item?.route === 'string' && (canvasPath(item.route) || /^\/\?template=[a-zA-Z0-9_-]{1,128}$/.test(item.route))) {
+      } else if (typeof item?.route === 'string' && (canvasPath(item.route) ||
+          Object.values(viewPaths).includes(item.route) || /^\/\?template=[a-zA-Z0-9_-]{1,128}$/.test(item.route))) {
         restored.push({ route: item.route });
       }
     }

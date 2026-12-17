@@ -213,3 +213,29 @@ export function checkUpdateReplay(startCollector: () => Promise<{
     assert.notEqual(starts[0], finishes[0]);
   });
 }
+
+it('commits result IDs before capture and handles a crash between result save and marker removal', async t => {
+  const { readFileSync, writeFileSync } = await import('node:fs');
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'opentv-marker-crash-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const tracker = new OpenTvTracker({ spmA: null });
+  tracker.isActive = () => true;
+  tracker.flush = async () => null;
+  tracker.capture = () => {};
+  const launch = (version: string) => createUpdateTracking(dir, dir, version, tracker);
+  launch('0.1.3').report({ type: 'install_started', mode: 'quit', target: '0.1.4' });
+  const marker = path.join(dir, 'pending-update.json');
+  const original = readFileSync(marker);
+  const ids: string[] = [];
+  tracker.capture = (event, _props, ctx) => {
+    if (event !== 'desktop_update_install_finished') return;
+    const [receipt] = JSON.parse(readFileSync(path.join(dir, 'pending-update-results.json'), 'utf8'));
+    assert.equal(receipt.finishId, ctx?.eventUuid);
+    ids.push(receipt.finishId);
+  };
+  await launch('0.1.4').flush();
+  writeFileSync(marker, original);
+  await launch('0.1.5').flush();
+  assert.equal(ids.length, 2);
+  assert.equal(ids[0], ids[1]);
+});
