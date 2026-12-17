@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { chmod, mkdir, mkdtemp, readFile, rm, truncate, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -449,7 +450,6 @@ test('startup allows a valid cold inference longer than the health check budget'
 
 test('an ASR service can redirect a POST to its trailing-slash route without losing the WAV', async t => {
   const { createServer } = await import('node:http');
-  const { once } = await import('node:events');
   const { probeVoiceService } = await import('../server/voice-readiness.ts');
   const calls: string[] = [];
   const server = createServer(async (req, res) => {
