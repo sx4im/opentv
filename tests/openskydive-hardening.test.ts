@@ -388,3 +388,30 @@ test('speech startup supports media-type validation and plain text missing-file 
   };
   assert.deepEqual([status.sensevoiceReady, status.whisperReady], [true, true]);
 });
+
+test('missing model files never count as missing request audio', async t => {
+  t.after(() => { upstream = undefined; });
+  upstream = url => Response.json({ error: url.port === '8080' ? 'model file not found' : 'missing model file' }, { status: 400 });
+  const status = await (await voiceCompanionRoutes().request('/status', { method: 'POST' })).json() as {
+    sensevoiceReady: boolean; whisperReady: boolean;
+  };
+  assert.deepEqual([status.sensevoiceReady, status.whisperReady], [false, false]);
+});
+
+test('SenseVoice checks send a valid silent WAV even if the server rejects empty input', async t => {
+  t.after(() => { upstream = undefined; });
+  upstream = (url, init) => {
+    if (url.port !== '8081') return undefined;
+    const data = init?.body;
+    if (!(data instanceof Uint8Array) || data.length <= 44) return new Response('Invalid WAV', { status: 400 });
+    const wav = Buffer.from(data);
+    assert.equal(wav.toString('ascii', 0, 4), 'RIFF');
+    assert.equal(wav.toString('ascii', 8, 12), 'WAVE');
+    assert.equal(wav.readUInt32LE(24), 16000);
+    assert.equal(wav.readUInt32LE(40), wav.length - 44);
+    assert.ok(wav.subarray(44).every(sample => sample === 0));
+    return Response.json({ text: '' });
+  };
+  const status = await (await voiceCompanionRoutes().request('/status', { method: 'POST' })).json() as { sensevoiceReady: boolean };
+  assert.equal(status.sensevoiceReady, true);
+});

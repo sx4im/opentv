@@ -15,7 +15,7 @@ declare global {
     speech: {
       sensevoiceReady: boolean; whisperReady: boolean; streamingAsrReady: boolean;
       checkMethod?: string; status: number; transcribe: number; microphones: number; stopped: number;
-      disconnect?: () => void; socketClosed?: boolean; socketAvailable?: boolean; response: number; speak(): void; partial(text: string): void; turns: string[];
+      pendingHandshake?: boolean; disconnect?: () => void; socketClosed?: boolean; socketAvailable?: boolean; response: number; speak(): void; partial(text: string): void; turns: string[];
     };
   }
 }
@@ -236,6 +236,7 @@ async function openLocalMic(t: TestContext, engine: 'stream' | 'local') {
         constructor() {
           window.speech.disconnect = () => { this.readyState = 3; };
           partial = text => this.onmessage?.({ data: JSON.stringify({ type: 'partial', text }) });
+          if (window.speech.pendingHandshake) return;
           queueMicrotask(() => (window.speech.socketAvailable ?? speech.streamingAsrReady) ? this.onopen?.() : this.onerror?.());
         }
         close() { window.speech.socketClosed = true; }
@@ -385,5 +386,15 @@ test('a stream that disconnects during microphone setup falls back to a ready lo
   assert.match(await page.$eval('.otv-sk-sub', el => el.textContent), /SenseVoice/);
   await page.evaluate(() => window.speech.speak());
   assert.equal(await page.evaluate(() => window.speech.transcribe), 1);
+  assert.deepEqual(errors, []);
+});
+
+test('a pending ASR handshake is closed as soon as startup is cancelled', micTest, async t => {
+  const { page, errors } = await openLocalMic(t, 'stream');
+  await page.evaluate(() => { window.speech.pendingHandshake = true; });
+  await page.click('.otv-sk-circle-btn.is-mic');
+  await page.waitForFunction(() => !!window.speech.disconnect);
+  await page.click('.otv-sk-circle-btn.is-stop');
+  assert.equal(await page.evaluate(() => window.speech.socketClosed), true);
   assert.deepEqual(errors, []);
 });
