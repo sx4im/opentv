@@ -358,7 +358,13 @@ export function createDesktopUpdates({
         });
         if (canInstall) restrictDownloads(updater, platform, arch, displayVersion);
         if (canInstall && updater.logger && report) {
-          updater.logger = observeDownloadMode(updater.logger, value => { differential = value; });
+          updater.logger = observeDownloadMode(updater.logger, value => {
+            differential = value;
+            if (!value) {
+              transferred = total = undefined;
+              status?.({ percent: 0 });
+            }
+          });
         }
       }
       if (closing) return;

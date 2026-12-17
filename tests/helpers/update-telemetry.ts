@@ -239,3 +239,21 @@ it('commits result IDs before capture and handles a crash between result save an
   assert.equal(ids.length, 2);
   assert.equal(ids[0], ids[1]);
 });
+
+it('measures a synchronous quit failure at the error instead of next launch', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'opentv-quit-error-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 });
+  const tracker = new OpenTvTracker({ spmA: null });
+  const events: Record<string, unknown>[] = [];
+  tracker.isActive = () => true;
+  tracker.capture = (event, props) => events.push({ event, ...props });
+  const launch = () => createUpdateTracking(dir, dir, '0.1.3', tracker);
+  const { report } = launch();
+  report({ type: 'install_started', mode: 'quit', target: '0.1.4' });
+  t.mock.timers.tick(20);
+  report({ type: 'install_finished', mode: 'quit', target: '0.1.4', outcome: 'failure', error_category: 'disk' });
+  t.mock.timers.tick(86_400_000);
+  await launch().flush();
+  assert.equal(events.at(-1)?.duration_ms, 20);
+});

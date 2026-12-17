@@ -131,7 +131,7 @@ export function createUpdateTracking(
     if (event.type === 'install_finished') {
       // An NSIS error inside the synchronous quit hook has to wait until next launch.
       if (event.mode === 'quit' && event.outcome === 'failure' && install && tracker.isActive()) {
-        save({ ...install, error_category: event.error_category });
+        save({ ...install, observedAt: Date.now(), error_category: event.error_category });
         return;
       }
       if (install && install.target === updateVersion(event.target) && install.mode === event.mode) remove();

@@ -278,7 +278,7 @@ export function installTests({ nsisFixture, readyFixture, readyOffer, tick, desk
   });
 
   test('a Dock or project activation during automatic revalidation cancels before Squirrel and reopens', async t => {
-    for (const project of [false, true, 'studio']) {
+    for (const project of [false, true, 'studio', 'second']) {
       let focus;
       const f = await readyFixture(t, 'darwin', 'unsupported', { onFocus: callback => { focus = callback; } });
       f.result.resolve(readyOffer);
@@ -290,7 +290,8 @@ export function installTests({ nsisFixture, readyFixture, readyOffer, tick, desk
       await closed;
       f.app.emit('window-all-closed');
       await tick();
-      if (project === 'studio') focus({ projectId: 'p2', activeClients: 0 });
+      if (project === 'second') f.app.emit('second-instance', {}, ['exe'], f.home);
+      else if (project === 'studio') focus({ projectId: 'p2', activeClients: 0 });
       else if (project) f.app.emit('second-instance', {}, ['exe', '--open-project', 'p2'], f.home);
       else f.app.emit('activate');
       fresh.resolve(readyOffer);
@@ -298,7 +299,7 @@ export function installTests({ nsisFixture, readyFixture, readyOffer, tick, desk
       await tick();
       assert.ok(!f.actions.includes('stop') && !f.actions.includes('quit'));
       assert.equal(f.splashes.length, 2);
-      if (project) assert.ok(f.navigations.some(url => url.endsWith('/projects/p2/canvas')));
+      if (project && project !== 'second') assert.ok(f.navigations.some(url => url.endsWith('/projects/p2/canvas')));
     }
   });
 
@@ -536,4 +537,32 @@ test('one-shot handoff rejects a replaced archive, unsafe destinations and misma
   consume(profile, '0.1.3', false, queue);
   consume(profile, target, false, queue);
   assert.equal(queue.length, 1);
+});
+
+test('a failed full fallback clears differential bytes and progress before its first transfer', async () => {
+  const events = [];
+  const states = [];
+  const promise = Promise.withResolvers();
+  const downloaded = Promise.withResolvers();
+  const updater = Object.assign(new EventEmitter(), {
+    logger: { info() {}, warn() {}, error() {} },
+    async checkForUpdates() {
+      return { isUpdateAvailable: true, updateInfo: { version: '1.2.3' }, downloadPromise: promise.promise };
+    },
+  });
+  const updates = createDesktopUpdates({
+    platform: 'win32', packaged: true, env: {}, load: async () => updater, report: event => events.push(event),
+    status(state) { states.push(state); if (state?.percent === 0) downloaded.resolve(); },
+  });
+  const checking = updates.check('startup');
+  await downloaded.promise;
+  updater.logger.info('Differential download: fixture');
+  updater.emit('download-progress', { percent: 80, transferred: 8, total: 10 });
+  updater.logger.error('Cannot download differentially, fallback to full download');
+  promise.reject(new Error('offline'));
+  await checking;
+  assert.deepEqual(states.slice(-3), [{ percent: 80 }, { percent: 0 }, { failure: 'network' }]);
+  assert.equal(events.at(-1).type, 'download_finished');
+  assert.equal(events.at(-1).transferred_bytes, undefined);
+  assert.equal(events.at(-1).total_bytes, undefined);
 });

@@ -880,7 +880,8 @@ app.on('second-instance', (_event, argv, cwd, data) => {
   const activation = target ? { route: desktopTargetRoute(target) } : findActivation(args, isolated, cwd);
   if (activation) enqueue(activation);
   else if (mainWindow && !mainWindow.isDestroyed()) focusMainWindow(mainWindow);
-  else if (app.isReady() && !shutdown.active) void openMainWindow();
+  else if (shutdown.active) reopenRequested = true;
+  else if (app.isReady()) void openMainWindow();
 });
 
 let reopenRequested = false;
