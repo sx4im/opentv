@@ -110,9 +110,12 @@ export function canvasPersistence({
       canvasSaves.enqueue(key, async () => {
         // Start the PUT synchronously so a subsequent edit cannot retarget
         // this flush. Only response handling waits for the mounted chunk.
-        const sent = get().canvases[key];
-        if (sent !== cursor.current && rebased.get(cursor.current) !== sent) return;
-        cursor.current = sent;
+        // A non-persistent UI update (such as upload progress) may have
+        // replaced the visible snapshot. Send only the queued edit. If the
+        // document itself was replaced, retain the pending edit and draft.
+        const sent = cursor.current = rebased.get(cursor.current) ?? cursor.current;
+        const current = get().canvases[key];
+        if (current !== sent && (!canvasBase(sent) || canvasBase(current) !== canvasBase(sent))) throw new Error();
         const attempts = unacknowledged.get(key) ?? [];
         unacknowledged.set(key, attempts);
         let response;
@@ -120,6 +123,7 @@ export function canvasPersistence({
           try {
             const saved = await api.saveCanvas(activeProjectId, sent, clientSaveId);
             if (get().canvases[key] === sent) {
+              rememberCanvasBase(undefined, saved);
               if (sent === doc) acknowledged.set(doc, saved);
               set(state => ({ canvases: { ...state.canvases, [key]: saved } }));
               return;

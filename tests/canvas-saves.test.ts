@@ -102,7 +102,7 @@ async function loadCanvasStore(t: TestContext) {
   session = initializeStore({ get: () => null, set() {} });
   const { api, ApiError } = await server.ssrLoadModule('/src/api/client.ts');
   const { canvasSaves } = await server.ssrLoadModule('/src/store/canvasSaves.ts');
-  return { useAppStore, api, canvasSaves, ApiError };
+  return { useAppStore, api, canvasSaves, ApiError, server };
 }
 
 test('OPEND-7279: deleting selected edges saves one undoable edit and keeps unrelated edges', async context => {
@@ -661,4 +661,52 @@ test('a newer edit without storage capability still retires the preceding draft 
   saves.enqueue('p:a', async () => {});
   await saves.flushAll();
   assert.deepEqual(cleared, ['previous']);
+});
+
+test('transient upload state cannot acknowledge an unsent edit or leak into the PUT', async t => {
+  const { useAppStore, api, canvasSaves } = await loadCanvasStore(t);
+  const node = { id: 'n', type: 'stage3d', position: { x: 0, y: 0 }, data: { prompt: 'old' } };
+  const doc = { projectId: 'p', id: 'a', name: 'Stage', revision: 'one', nodes: [node], edges: [] };
+  useAppStore.setState({ activeProjectId: 'p', activeCanvasId: 'a', canvases: { 'p:a': doc } });
+  const writes: CanvasDocument[] = [];
+  api.saveCanvas = async (_: string, canvas: CanvasDocument) => {
+    writes.push(canvas);
+    return { ...canvas, revision: 'two' };
+  };
+  const state = useAppStore.getState();
+  state.updateNode('n', { prompt: 'edited' });
+  state.updateNode('n', { uploadState: 'uploading' }, false);
+  assert.equal(await canvasSaves.flushAll(), true);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].nodes[0].data.prompt, 'edited');
+  assert.equal(writes[0].nodes[0].data.uploadState, undefined);
+  assert.equal(state.getActiveCanvas().nodes[0].data.uploadState, 'uploading');
+  assert.equal(state.getActiveCanvas().revision, 'two');
+});
+
+test('an unrelated replacement cannot retire or replay the captured edit', async t => {
+  const { useAppStore, api, canvasSaves } = await loadCanvasStore(t);
+  const doc = { projectId: 'p', id: 'a', name: 'Stage', revision: 'one', nodes: [], edges: [] };
+  useAppStore.setState({ activeProjectId: 'p', activeCanvasId: 'a', canvases: { 'p:a': doc } });
+  let calls = 0;
+  api.saveCanvas = async () => { calls++; return doc; };
+  await useAppStore.getState().saveActiveCanvas();
+  useAppStore.setState({ canvases: { 'p:a': { ...doc, revision: 'two' } } });
+  const ok = await canvasSaves.flushAll();
+  await canvasSaves.canLeave(() => true);
+  assert.equal(ok, false);
+  assert.equal(calls, 0);
+});
+
+test('a viewport-only ACK advances the base for the next edit with the same revision', async t => {
+  const { useAppStore, api, server } = await loadCanvasStore(t);
+  const { canvasBase } = await server.ssrLoadModule('/src/store/canvasBase.ts');
+  const doc = { projectId: 'p', id: 'a', name: 'Stage', revision: 'one', nodes: [], edges: [] };
+  useAppStore.setState({ activeProjectId: 'p', activeCanvasId: 'a', canvases: { 'p:a': doc } });
+  const moved = { ...doc, viewport: { x: 1, y: 2, zoom: 1 } };
+  useAppStore.setState({ canvases: { 'p:a': moved } });
+  api.saveCanvas = async () => ({ ...moved });
+  await useAppStore.getState().saveActiveCanvas(true);
+  useAppStore.setState({ canvases: { 'p:a': { ...moved, name: 'Edited' } } });
+  assert.deepEqual(canvasBase(useAppStore.getState().getActiveCanvas()), moved);
 });

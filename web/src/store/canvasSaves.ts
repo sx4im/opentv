@@ -41,7 +41,7 @@ export function createCanvasSaves() {
       }
       if (write !== save.write) continue;
       save.finished?.();
-      save.retireDraft?.();
+      if (!mounted) save.retireDraft?.();
       pending.delete(key);
       notify();
       return;
@@ -58,7 +58,7 @@ export function createCanvasSaves() {
   function enqueue(key: string, write: Save['write'], retireDraft?: Save['retireDraft'], finished?: () => void) {
     const save = pending.get(key) ?? { write, failures: 0 };
     save.write = write;
-    save.retireDraft = retireDraft ?? save.retireDraft;
+    if (!mounted && retireDraft) save.retireDraft = retireDraft;
     save.finished = finished;
     save.failures = 0;
     pending.set(key, save);
@@ -89,7 +89,7 @@ export function createCanvasSaves() {
     for (const save of pending.values()) {
       clearTimeout(save.timer);
       save.finished?.();
-      save.retireDraft?.();
+      if (!mounted) save.retireDraft?.();
     }
     pending.clear();
     notify();

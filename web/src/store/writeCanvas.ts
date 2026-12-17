@@ -1,6 +1,7 @@
 import type { StoreApi } from 'zustand';
 import type { CanvasDocument } from '@shared/types';
 import type { AppState } from './useAppStore';
+import { rememberCanvasBase } from './canvasBase';
 import { api, ApiError } from '../api/client';
 
 interface WriteContext {
@@ -50,6 +51,7 @@ export async function finishCanvasWrite({
     }
   }
   if (get().canvases[key] === sent) {
+    rememberCanvasBase(undefined, saved);
     set(state => ({ canvases: { ...state.canvases, [key]: saved } }));
   } else if (saved !== sent) {
     const { rebasePending } = await import('./reconcileCanvas');
