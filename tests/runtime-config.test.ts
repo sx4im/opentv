@@ -642,7 +642,7 @@ test('a missing text-node CLI cannot trigger full discovery when automatic scans
   assert.equal(scanned, false);
 });
 
-test('the shared MCP H3 launch guard covers a cold start until the initial refresh settles', async t => {
+test('cold starts guard shared MCP H3 setup without blocking diagnostics', async t => {
   const f = await fixture(t);
   const home = f.options.home;
   const env = manageOpenDesignFixture(t, home);
@@ -657,6 +657,12 @@ test('the shared MCP H3 launch guard covers a cold start until the initial refre
   await studio.listen(0, '127.0.0.1');
   const { startLocalH3 } = await import('../server/providers/h3-install.ts');
   const launch = () => startLocalH3(studio.providers, { port: -1 });
+  // Diagnostic archive requests have a shorter timeout than the policy fetch.
+  // Unrelated probes must start immediately, without triggering Agent discovery.
+  const catalog = t.mock.method(studio.templateStore, 'getCatalogStatus');
+  const diagnostics = studio.app.request('/api/diagnostics/export');
+  await new Promise(resolve => setImmediate(resolve));
+  const started = catalog.mock.callCount();
   try {
     assert.throws(launch, /disabled/);
   } finally {
@@ -664,6 +670,8 @@ test('the shared MCP H3 launch guard covers a cold start until the initial refre
   }
   await runtimeConfig.refresh();
   assert.throws(launch, /Invalid H3 installation options/);
+  assert.equal((await diagnostics).status, 200);
+  assert.ok(started > 0);
 });
 
 test('disabling automatic discovery during custom registration stops pending saves and post-save scans', async t => {

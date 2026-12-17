@@ -2853,7 +2853,6 @@ export async function createServer(
   });
 
   async function handleDiagnosticsExport(c: Context, clientPayload?: unknown) {
-    await initialPolicy;
     const [media, agents, sculta, catalogStatus] = await Promise.all([
       getMediaToolStatus(),
       autoDetect() ? discoverLocalAgents({ refresh: false }) : [],
