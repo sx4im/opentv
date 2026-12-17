@@ -1274,3 +1274,28 @@ test('disabled discovery preserves cached probe state and skips selection checks
   assert.deepEqual(notices, []);
   assert.deepEqual(store.getState().allLocalAgents, [agent]);
 });
+
+test('a cold start without discovery keeps the saved CLI model for a new turn only for its own agent', async t => {
+  const { store, api, vite } = await loadUi(t);
+  const { setupModelId } = await vite.ssrLoadModule('/src/store/agentSend.ts');
+  const config = store.getState().runtimeConfig;
+  store.setState({
+    userSettings: { defaultAgent: { agentId: 'codex', modelId: 'model' } },
+    localAgents: [], modelsLoaded: true, modelsStatus: 'ready',
+    activeProjectId: 'p', activeCanvasId: 'a', canvases: { 'p:a': canvasFixture() },
+    pushToast() {}, refreshProjectAssets: async () => {},
+  });
+  const homeModel = (agentId: string) => setupModelId(store.getState(), { kind: 'home-launch', agentId });
+  assert.equal(homeModel('codex'), '');
+  store.setState({ runtimeConfig: { ...config, killSwitches: { localAgentsAutoDetect: false } } });
+  assert.equal(homeModel('claude'), '');
+  assert.equal(homeModel('codex'), 'model');
+  const created: string[] = [];
+  api.createAgentSession = async (_: string, opts: { agentId: string; modelId: string }) => {
+    created.push(opts.agentId, opts.modelId);
+    return sessionFixture();
+  };
+  api.sendAgentMessage = async () => sessionFixture();
+  await store.getState().sendAgentMessage('p', undefined, { canvasId: 'a', content: 'hello', modelId: 'model' });
+  assert.deepEqual(created, ['codex', 'model']);
+});

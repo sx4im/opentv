@@ -18,8 +18,9 @@ export function selectableAgents(agents: LocalAgentInfo[]) {
   return agents.filter(agent => !agent.isCustom && supported.has(agent.id));
 }
 
-export function selectCliModels(agent?: Pick<LocalAgentInfo, 'models'>, selected?: string, preferred?: string) {
-  const ids = agent?.models ?? [];
+export function selectCliModels(agent?: Pick<LocalAgentInfo, 'models'>, selected?: string, preferred?: string, savedWithoutDiscovery?: string) {
+  // A cold start without discovery has no catalog. Keep only the saved model for this CLI.
+  const ids = agent?.models ?? (savedWithoutDiscovery ? [savedWithoutDiscovery] : []);
   const selectedModelId = [selected, preferred].find(id => id && ids.includes(id)) ?? ids[0] ?? '';
   return {
     textModels: ids.map(id => ({ id, displayName: id })),

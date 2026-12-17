@@ -11,6 +11,7 @@ export function useAgentTextModels(agentId: string, selected?: string, choice?: 
 export function useAgentTextModels(agentId: string, selected?: string, choice?: string, scope?: 'session') {
   const agent = useAppStore(s => s.localAgents.find(a => a.id === agentId));
   const defaultAgent = useAppStore(s => s.userSettings.defaultAgent);
+  const discoveryOff = useAppStore(s => s.runtimeConfig.killSwitches?.localAgentsAutoDetect === false);
   const models = useAppStore((s) => s.models);
   const providers = useAppStore((s) => s.providers);
   const signedIn = useAppStore((s) => s.accountStatus?.signedIn);
@@ -64,8 +65,10 @@ export function useAgentTextModels(agentId: string, selected?: string, choice?: 
     return false;
   }
   if (!native) {
-    const cli = selectCliModels(agent, choice ?? selected, defaultAgent?.agentId === agentId ? defaultAgent.modelId : undefined);
-    const defaultId = choice ? selectCliModels(agent, selected, defaultAgent?.agentId === agentId ? defaultAgent.modelId : undefined).selectedModelId : cli.selectedModelId;
+    const saved = defaultAgent?.agentId === agentId ? defaultAgent.modelId : undefined;
+    const fallback = discoveryOff ? saved : undefined;
+    const cli = selectCliModels(agent, choice ?? selected, saved, fallback);
+    const defaultId = choice ? selectCliModels(agent, selected, saved, fallback).selectedModelId : cli.selectedModelId;
     return { ...cli, defaultId, selectedKey: cli.selectedModelId, unavailable: false, canUseModel };
   }
   return { ...selection, defaultId: initial.selectedKey, canUseModel };
