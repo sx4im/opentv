@@ -223,6 +223,7 @@ export function createDesktopUpdates({
     let armed = false;
     let cancelled = false;
     let offline = false;
+    let location: MacLocation | undefined;
     let reason: 'withdrawn' | 'location' | 'offline' | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -245,7 +246,7 @@ export function createDesktopUpdates({
         return { status: 'withdrawn' };
       }
       if (platform === 'darwin') {
-        const location = await macLocation?.();
+        location = await macLocation?.();
         if (location && location !== 'applications') {
           reason = 'location';
           return { status: 'move' };
@@ -271,7 +272,7 @@ export function createDesktopUpdates({
       clearTimeout(timer);
       if (!armed) {
         if (mode === 'restart' || beforeNative) closing = false;
-        if (reason && !(mode === 'restart' && reason === 'offline')) report?.({ type: 'install_skipped', target: downloaded, reason });
+        if (reason && !(mode === 'restart' && reason === 'offline')) report?.({ type: 'install_skipped', target: downloaded, reason, ...(reason === 'location' && { install_location: location }) });
         if (downloaded && !offline && !cancelled) invalidate();
       }
     }

@@ -134,7 +134,18 @@ export function createUpdateTracking(
         save({ ...install, observedAt: Date.now(), error_category: event.error_category });
         return;
       }
-      if (install && install.target === updateVersion(event.target) && install.mode === event.mode) remove();
+      if (install && install.target === updateVersion(event.target) && install.mode === event.mode) {
+        if (event.outcome === 'failure' && tracker.isActive()) {
+          const observedAt = Date.now();
+          const finishId = randomUUID();
+          backlog.push({ ...install, observed: current, observedAt, finishId, error_category: event.error_category });
+          if (save(backlog.slice(-8), receipts)) remove();
+          capture(event, current, install.startedAt, current, observedAt, finishId);
+          install = undefined;
+          return;
+        }
+        remove();
+      }
     }
     if (event.type === 'install_started' && install) {
       capture(event, current, install.startedAt, current, install.startedAt, install.startId);
@@ -195,6 +206,10 @@ export function createUpdateTracking(
   }
 
   // Keep completed observations separate from the next install attempt.
+  function clearReceipts() {
+    backlog.length = 0;
+    remove(receipts);
+  }
   let confirming: Promise<void> | undefined;
   if (backlog.length) {
     // Commit the observed version and time before discarding the original
@@ -203,7 +218,7 @@ export function createUpdateTracking(
     sending.set(tracker, receipts);
     for (const send of submit) send();
     confirming = drain().then(result => {
-      if (result?.status === 'confirmed' || !tracker.isActive()) remove(receipts);
+      if (result?.status === 'confirmed' || !tracker.isActive()) clearReceipts();
       sending.delete(tracker);
     });
   } else {
@@ -215,12 +230,12 @@ export function createUpdateTracking(
     await confirming;
     if (!tracker.isActive()) {
       if (install) remove();
-      if (backlog.length) remove(receipts);
+      if (backlog.length) clearReceipts();
       return;
     }
     const result = await (install ? drain() : tracker.flush(1000));
     const active = tracker.isActive();
-    if (backlog.length && (result?.status === 'confirmed' || !active)) remove(receipts);
+    if (backlog.length && (result?.status === 'confirmed' || !active)) clearReceipts();
     if (install && !active) remove();
     else if (install && (!result || result.status === 'pending')) {
       install.retryStart = true;

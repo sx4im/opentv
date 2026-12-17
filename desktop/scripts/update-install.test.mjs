@@ -166,12 +166,13 @@ export function installTests({ nsisFixture, readyFixture, readyOffer, tick, desk
       assert.equal(await macInstallEligibility('/Applications/Studio.app/Contents/MacOS/OpenTV', () => true,
         async dir => { if (dir === '/Applications') throw Object.assign(new Error(), { code }); }), 'read_only');
     }
+    const reports = [];
     let location = 'outside';
     const notices = [];
     const native = new EventEmitter();
     const updater = Object.assign(new EventEmitter(), { async checkForUpdates() { return readyOffer; } });
     const updates = createDesktopUpdates({
-      packaged: true, platform: 'darwin', signed: async () => true, macLocation: async () => location,
+      packaged: true, platform: 'darwin', signed: async () => true, macLocation: async () => location, report: event => reports.push(event),
       nativeMacUpdater: native, load: async () => updater, notify: async value => notices.push(value), showReady() {},
     });
     await updates.check('manual');
@@ -181,7 +182,9 @@ export function installTests({ nsisFixture, readyFixture, readyOffer, tick, desk
     await updates.check('startup');
     assert.ok(updates.staged);
     location = 'read_only';
+    const target = updates.staged.target;
     assert.equal((await updates.prepareInstall()).status, 'move');
+    assert.deepEqual(reports.at(-1), { type: 'install_skipped', target, reason: 'location', install_location: 'read_only' });
     assert.equal(updater.autoInstallOnAppQuit, false);
   });
 

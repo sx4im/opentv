@@ -257,3 +257,27 @@ it('measures a synchronous quit failure at the error instead of next launch', as
   await launch().flush();
   assert.equal(events.at(-1)?.duration_ms, 20);
 });
+
+it('replays an unconfirmed restart failure with the original start and finish IDs', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'opentv-restart-error-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const tracker = new OpenTvTracker({ spmA: null });
+  const events: Record<string, unknown>[] = [];
+  tracker.isActive = () => true;
+  tracker.capture = (event, props, ctx) => events.push({ event, id: ctx?.eventUuid, ...props });
+  tracker.flush = async () => ({ accepted: 0, duplicate: 0, dropped: 0, rejected: 0, pending: 1, status: 'pending' });
+  const launch = (version: string) => createUpdateTracking(dir, dir, version, tracker);
+  const source = launch('0.1.3');
+  const attempt = { mode: 'restart', target: '0.1.4' } as const;
+  source.report({ type: 'install_started', ...attempt });
+  await source.flush();
+  source.report({ type: 'install_finished', ...attempt, outcome: 'failure', error_category: 'disk' });
+  await source.flush();
+  tracker.flush = async () => ({ accepted: 2, duplicate: 0, dropped: 0, rejected: 0, pending: 0, status: 'confirmed' });
+  await launch('0.1.4').flush();
+  await launch('0.1.5').flush();
+  assert.equal(events.length, 4);
+  assert.ok(events[0].id && events[1].id && events[0].id !== events[1].id);
+  assert.deepEqual(events.slice(2), events.slice(0, 2));
+  assert.equal(events[3].error_category, 'disk');
+});

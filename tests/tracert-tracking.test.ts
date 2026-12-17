@@ -274,7 +274,6 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     assert.equal(existsSync(marker), false);
     assert.equal(existsSync(path.join(dir, 'tracking-identity.json')), false);
     await writeFile(configFilePath, '{"settings":{"telemetryEnabled":true}}');
-
     report({ type: 'check_started', trigger: 'scheduled', metadata_only: false });
     report({ type: 'check_finished', trigger: 'scheduled', metadata_only: false, target, outcome: 'available' });
     report({ type: 'download_finished', target, outcome: 'success', duration_ms: 123, differential: true, transferred_bytes: 2048, total_bytes: 4096 });
@@ -286,6 +285,7 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     assert.deepEqual(saved, { target, mode: 'restart', from: '0.1.0' });
     report({ type: 'install_finished', mode: 'restart', target, outcome: 'failure', error_category: 'signature' });
     assert.equal(existsSync(marker), false);
+    await flush(); // The restart failure drains before the next simulated process.
     report(install);
     launch('0.1.0');
     launch('0.1.0');
