@@ -650,3 +650,37 @@ test('the shared MCP H3 launch guard covers a cold start until the initial refre
   await runtimeConfig.refresh();
   assert.throws(launch, /Invalid H3 installation options/);
 });
+
+test('disabling automatic discovery during custom registration stops pending saves and post-save scans', async t => {
+  const f = await fixture(t);
+  const home = f.options.home;
+  const env = manageOpenDesignFixture(t, home);
+  env.setEnvironment({ HOME: home, USERPROFILE: home, OPENTV_HOME: home, OPENTV_TELEMETRY: '0' });
+  const studio = await createServer({
+    runtimeConfig: f.store, projectsDir: path.join(home, 'projects'), configPath: path.join(home, 'config.json'),
+    templatesPath: path.join(home, 'templates.json'), enableWatcher: false, writeRuntimeState: false,
+  });
+  env.trackStudio(studio);
+  await studio.listen(0, '127.0.0.1');
+  await f.store.refresh();
+  const { getProviderService } = await import('../server/providers/store.ts');
+  const disable = async (sequence: number) => {
+    f.advance(envelope(sequence, { killSwitches: { localAgentsAutoDetect: false } }));
+    await f.store.refresh();
+  };
+  const save = t.mock.method(getProviderService(), 'saveCustomAgent', async () => { await disable(4); return []; });
+  const body = JSON.stringify({ id: 'example', label: 'Example', bin: 'example' });
+  const post = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body };
+  const route = '/api/agents/custom';
+  const request = new Request('http://localhost' + route, post);
+  request.headers.set('host', 'localhost');
+  t.mock.method(request, 'text', async () => { await disable(2); return body; });
+  const rejected = await studio.app.fetch(request, { incoming: { socket: { remoteAddress: '127.0.0.1', localPort: 80 } } });
+  assert.equal(rejected.status, 503);
+  assert.equal(save.mock.callCount(), 0);
+  f.advance(envelope(3));
+  await f.store.refresh();
+  const accepted = await studio.app.request(route, post);
+  assert.equal(save.mock.callCount(), 1);
+  assert.deepEqual((await accepted.json()).agents, []);
+});

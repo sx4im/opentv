@@ -4112,11 +4112,7 @@ function createAppStore(
   refreshAgents: async (refresh) => {
     try {
       const discovered = await api.listLocalAgents(refresh);
-      set({
-        localAgents: selectableAgents(discovered),
-        allLocalAgents: discovered,
-        customAgents: discovered.filter(a => a.isCustom),
-      });
+      set({ localAgents: selectableAgents(discovered), allLocalAgents: discovered, customAgents: discovered.filter(a => a.isCustom) });
     } catch {
       // ignore
     }
@@ -4129,7 +4125,10 @@ function createAppStore(
 
   deleteCustomAgent: async (agentId) => {
     await api.deleteCustomAgent(agentId);
-    await get().refreshAgents(true);
+    // The discovery endpoint may be disabled while deletion remains available.
+    const keep = (agent: LocalAgentInfo) => !agent.isCustom || agent.id !== agentId;
+    set(s => ({ allLocalAgents: s.allLocalAgents.filter(keep), customAgents: s.customAgents.filter(keep) }));
+    if (get().runtimeConfig.killSwitches?.localAgentsAutoDetect !== false) await get().refreshAgents(true);
   },
 
   refreshMcpConfig: async () => {

@@ -2934,9 +2934,8 @@ export async function createServer(
   api.post('/agents/custom', async (c) => {
     await initialPolicy;
     if (!autoDetect()) return unavailable(c);
-    const body = (await c.req.json()) as LocalAgentInfo & {
-      argsTemplate?: string[];
-    };
+    const body = (await c.req.json()) as LocalAgentInfo & { argsTemplate?: string[] };
+    if (!autoDetect()) return unavailable(c);
     const agents = await saveCustomAgent({
       id: body.id,
       label: body.label,
@@ -2945,7 +2944,7 @@ export async function createServer(
       models: body.models,
       supportsMcp: body.supportsMcp,
       description: body.description,
-    });
+    }, autoDetect);
     const saved = agents.find((a) => a.id === body.id) ?? body;
     return c.json({ agent: saved, agents });
   });

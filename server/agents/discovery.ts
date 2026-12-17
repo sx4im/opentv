@@ -2336,10 +2336,10 @@ export async function resolveDiscoveredAgentBinary(agentId: string, autoDetect =
   return cachedAgents?.binMap.get(resolvedId) ?? null;
 }
 
-export async function saveCustomAgent(agent: CustomAgentConfig): Promise<LocalAgentInfo[]> {
+export async function saveCustomAgent(agent: CustomAgentConfig, autoDetect = () => true): Promise<LocalAgentInfo[]> {
   await getProviderService().saveCustomAgent(agent);
   clearAgentDiscoveryCache();
-  return discoverLocalAgents({ refresh: true });
+  return autoDetect() ? discoverLocalAgents({ refresh: true }) : [];
 }
 
 export async function deleteCustomAgent(id: string): Promise<boolean> {

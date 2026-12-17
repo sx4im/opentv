@@ -1232,3 +1232,22 @@ test('opening a project or tab publishes the canvas before media validation and 
   await new Promise<void>(resolve => setImmediate(resolve));
   assert.deepEqual(store.getState().canvasMediaHealth['p:a'], { current: {} });
 });
+
+test('deleting a custom Agent removes it locally when the discovery endpoint is disabled', async t => {
+  const { store, api } = await loadUi(t);
+  const retained = { id: 'codex', installed: true };
+  const removed = { id: 'example', isCustom: true, installed: true };
+  store.setState({
+    localAgents: [retained], allLocalAgents: [retained, removed], customAgents: [removed],
+    runtimeConfig: { ...store.getState().runtimeConfig, killSwitches: { localAgentsAutoDetect: false } },
+  });
+  api.listLocalAgents = async () => { throw new Error('Temporarily disabled'); };
+  api.deleteCustomAgent = async () => { throw new Error('failed'); };
+  await assert.rejects(store.getState().deleteCustomAgent(removed.id), /failed/);
+  assert.deepEqual(store.getState().customAgents, [removed]);
+  api.deleteCustomAgent = async () => {};
+  await store.getState().deleteCustomAgent(removed.id);
+  assert.deepEqual(store.getState().customAgents, []);
+  assert.deepEqual(store.getState().allLocalAgents, [retained]);
+  assert.deepEqual(store.getState().localAgents, [retained]);
+});
