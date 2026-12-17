@@ -285,11 +285,8 @@ shutdown = createShutdown(
       () => diagnostics.logger.log('main', 'warn', 'relaunch_after_failed_sidecar_stop'));
   },
   automatic => {
-    if (automatic !== undefined && (reopenRequested || pending.length)) {
-      // The sidecar has stopped. A rejected ZIP needs the current app back.
-      if (pending.length) relaunch?.save(profile, automatic?.target ?? app.getVersion(), pending);
-      if (automatic) return automatic.updater.quitAndInstall(true, true);
-      app.relaunch({ args: [] });
+    if (automatic !== undefined && relaunch && (reopenRequested || pending.length)) {
+      return relaunch.afterCommit(profile, app, automatic, pending);
     }
     app.quit();
   },
@@ -1143,7 +1140,7 @@ void app.whenReady().then(async () => {
   });
   if (existsSync(path.join(profile, 'relaunch-route.json'))) {
     relaunch = await import('./updateRelaunch.ts');
-    relaunchRoute = relaunch.consume(profile, app.getVersion(), isolated, pending);
+    relaunchRoute = relaunch.consume(profile, app.getVersion(), isolated, pending, Boolean(pendingOpenTarget));
   }
   updates = createUpdates();
   diagnostics.ready();

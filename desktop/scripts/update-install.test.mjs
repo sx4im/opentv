@@ -381,6 +381,29 @@ export function installTests({ nsisFixture, readyFixture, readyOffer, tick, desk
     }
   });
 
+  test('a late native error after automatic relaunch recovers exactly once on the current version', async t => {
+    const f = await readyFixture(t, 'darwin', 'unsupported');
+    f.app.relaunch = () => f.actions.push('relaunch');
+    f.result.resolve(readyOffer);
+    await f.updates.check('startup');
+    const native = Promise.withResolvers();
+    f.native.checkForUpdates = () => native.resolve();
+    const closed = once(f.window, 'closed');
+    f.window.close();
+    await closed;
+    f.app.emit('window-all-closed');
+    await native.promise;
+    f.app.emit('second-instance', {}, ['exe', '--open-project', 'canvas1'], f.home);
+    f.native.emit('update-downloaded');
+    await tick();
+    f.updater.emit('error', new Error('installation failed'));
+    f.updater.emit('error', new Error('another error'));
+    await tick();
+    assert.deepEqual(f.actions.slice(-3), ['restart', 'relaunch', 'quit']);
+    const reopened = await desktopFixture(t, 'darwin', false, 'unsupported', {}, 'system', { previousHome: f.home });
+    assert.ok(reopened.navigations.some(url => url.endsWith('/projects/canvas1/canvas')));
+  });
+
   test('a failed native handoff relaunches the current version for a late open request', async t => {
     const f = await readyFixture(t, 'darwin', 'unsupported');
     f.app.relaunch = () => f.actions.push('relaunch');
@@ -417,6 +440,24 @@ export function installTests({ nsisFixture, readyFixture, readyOffer, tick, desk
     assert.ok(f.navigations.some(url => url.endsWith('/projects/queued/canvas')));
     assert.deepEqual(f.reports.filter(e => e.type.startsWith('install_')).map(e => e.type), ['install_finished']);
     assert.equal(f.updates.staged.target, '0.1.1');
+  });
+
+  test('an explicit CLI target wins over a prior update activation', async t => {
+    const f = await readyFixture(t, 'darwin', 'unsupported');
+    f.result.resolve(readyOffer);
+    await f.updates.check('startup');
+    const native = Promise.withResolvers();
+    f.native.checkForUpdates = () => native.resolve();
+    const restarting = f.bridge.updateReadyAction('restart', '0.1.1', 'settings');
+    await native.promise;
+    f.app.emit('second-instance', {}, ['exe', '--open-project', 'old'], f.home);
+    f.native.emit('update-downloaded');
+    await restarting;
+    await tick();
+    const reopened = await desktopFixture(t, 'darwin', false, 'unsupported', {}, 'system',
+      { previousHome: f.home, version: '0.1.1', argv: ['exe', '--open-project', 'new'] });
+    await tick();
+    assert.ok(reopened.navigations.at(-1).endsWith('/projects/new/canvas'));
   });
 
   test('a project opened during manual restart takes priority over the old canvas', async t => {
