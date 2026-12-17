@@ -9,10 +9,10 @@ function equal(a: unknown, b: unknown) {
 
 // Replay only locally changed fields. A prompt edit, for example, must not
 // restore a previous take or remove output assets written by a job.
-function mergeFields<T extends object>(base: T, local: T, remote: T, prior?: T): T {
+function mergeFields<T extends object>(base: T, local: T, remote: T, prior: T[]): T {
   const merged = { ...remote };
-  for (const key of new Set([...Object.keys(base), ...Object.keys(local), ...Object.keys(prior ?? {})] as (keyof T)[])) {
-    const before = prior && equal(prior[key], remote[key]) ? prior : base;
+  for (const key of new Set([...Object.keys(base), ...Object.keys(local), ...prior.flatMap(item => Object.keys(item))] as (keyof T)[])) {
+    const before = prior.find(item => equal(item[key], remote[key])) ?? base;
     if (equal(before[key], local[key])) continue;
     if (Object.hasOwn(local, key)) merged[key] = local[key];
     else delete merged[key];
@@ -21,64 +21,75 @@ function mergeFields<T extends object>(base: T, local: T, remote: T, prior?: T):
 }
 
 function mergeItems<T extends { id: string }>(
-  base: T[], local: T[], remote: T[], prior: T[] | undefined, merge: (before: T, edit: T, latest: T, sent?: T) => T,
+  base: T[], local: T[], remote: T[], prior: T[][], merge: (before: T, edit: T, latest: T, sent: T[]) => T,
 ) {
   const before = new Map(base.map(item => [item.id, item]));
-  const attempted = prior && new Map(prior.map(item => [item.id, item]));
+  const attempted = prior.map(items => new Map(items.map(item => [item.id, item])));
   const latest = new Map(remote.map(item => [item.id, item]));
   const result: T[] = [];
   for (const item of local) {
-    const sent = attempted?.get(item.id);
+    const sent = attempted.map(items => items.get(item.id)).filter((value): value is T => !!value);
     const server = latest.get(item.id);
     // An attempted addition is a merge base only if it reached disk.
-    const original = before.get(item.id) ?? (server && sent);
+    const original = before.get(item.id) ?? (server && sent.at(-1));
     latest.delete(item.id);
     if (original && server) result.push(merge(original, item, server, sent));
-    else if (!original || !equal(original, item) || (attempted && !sent)) result.push(item);
+    else if (!original || !equal(original, item) || sent.length < attempted.length) result.push(item);
   }
   for (const item of latest.values()) {
-    if (!before.has(item.id) && !attempted?.has(item.id)) result.push(item);
+    if (!before.has(item.id) && !attempted.some(items => items.has(item.id))) result.push(item);
   }
   return result;
 }
 
-export function reconcileCanvas(local: CanvasDocument, remote: CanvasDocument, base = originals.get(local), prior?: CanvasDocument) {
+export function reconcileCanvas(local: CanvasDocument, remote: CanvasDocument, base = originals.get(local), ...prior: CanvasDocument[]) {
   if (!base) throw new Error('Missing original canvas for revision conflict');
-  const nodes = mergeItems(base.nodes, local.nodes, remote.nodes, prior?.nodes, (before, edit, latest, sent) => ({
+  const nodes = mergeItems(base.nodes, local.nodes, remote.nodes, prior.map(doc => doc.nodes), (before, edit, latest, sent) => ({
     ...mergeFields(before, edit, latest, sent),
-    data: mergeFields(before.data, edit.data, latest.data, sent?.data),
+    data: mergeFields(before.data, edit.data, latest.data, sent.map(node => node.data)),
   }));
   const ids = new Set(nodes.map(node => node.id));
-  const edges = mergeItems(base.edges, local.edges, remote.edges, prior?.edges, mergeFields)
+  const edges = mergeItems(base.edges, local.edges, remote.edges, prior.map(doc => doc.edges), mergeFields)
     .filter(edge => ids.has(edge.source) && ids.has(edge.target));
   function fields({ name, viewport, consistencyLock }: CanvasDocument) {
     return { name, viewport, consistencyLock };
   }
   const merged = {
     ...remote, nodes, edges,
-    ...mergeFields(fields(base), fields(local), fields(remote), prior && fields(prior)),
+    ...mergeFields(fields(base), fields(local), fields(remote), prior.map(fields)),
   };
   originals.set(merged, remote);
   return merged;
 }
 
-export async function rebaseConflict({
-  get, set, key, previous, unacknowledged, rebase, read,
-}: {
+interface RebaseContext {
   get: StoreApi<AppState>['getState'];
   set: StoreApi<AppState>['setState'];
   key: string;
-  previous?: CanvasDocument;
-  unacknowledged: Map<string, CanvasDocument>;
+  unacknowledged: Map<string, CanvasDocument[]>;
   rebase: (current: CanvasDocument, next: CanvasDocument) => void;
-  read: () => Promise<CanvasDocument>;
-}) {
+}
+
+export function rebasePending(
+  { get, set, key, unacknowledged, rebase }: RebaseContext, saved: CanvasDocument, sent: CanvasDocument,
+) {
+  const current = get().canvases[key];
+  if (!current) return;
+  const next = reconcileCanvas(current, saved, sent);
+  unacknowledged.delete(key);
+  rebase(current, next);
+  set(state => ({ canvases: { ...state.canvases, [key]: next } }));
+}
+
+export async function rebaseConflict({
+  get, set, key, unacknowledged, rebase, read,
+}: RebaseContext & { read: () => Promise<CanvasDocument> }) {
   const latest = await read();
   const current = get().canvases[key];
   // A lost response may be followed by independent job output. Use the
   // attempted write only where its individual effects are visible on disk.
-  const prior = previous?.revision === current.revision ? previous : undefined;
-  const merged = reconcileCanvas(current, latest, undefined, prior);
+  const prior = unacknowledged.get(key)?.filter(doc => doc.revision === current.revision) ?? [];
+  const merged = reconcileCanvas(current, latest, undefined, ...prior);
   unacknowledged.delete(key);
   const { name, viewport, consistencyLock, nodes, edges } = latest;
   set(state => ({

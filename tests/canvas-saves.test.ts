@@ -391,3 +391,53 @@ test('native page departure after a flush timeout marks the draft for discard be
   await saves.canLeave(() => true);
   assert.ok(marked);
 });
+
+test('Undo of a later committed edit survives an earlier failed PUT and a lost response', async t => {
+  const { useAppStore, api, canvasSaves, ApiError } = await loadCanvasStore(t);
+  const a = { id: 'first', type: 'text', data: {}, position: { x: 0, y: 0 } };
+  const b = { ...a, id: 'second' };
+  const base = { projectId: 'p', id: 'a', name: 'Scene', revision: 'one', nodes: [], edges: [] };
+  useAppStore.setState({ activeProjectId: 'p', activeCanvasId: 'a', canvases: { 'p:a': base } });
+  const state = useAppStore.getState();
+  let disk: CanvasDocument;
+  let attempts = 0;
+  api.getCanvas = async () => disk;
+  api.saveCanvas = async (_: string, doc: CanvasDocument) => {
+    if (++attempts === 1) throw new TypeError('offline');
+    if (attempts === 2) {
+      disk = { ...doc, revision: 'two' };
+      throw new TypeError('connection reset after commit');
+    }
+    if (doc.revision !== disk.revision) throw new ApiError('conflict', 409);
+    return disk = { ...doc, revision: 'three' };
+  };
+  state.setNodes([a], true, true);
+  assert.equal(await canvasSaves.flushAll(), false);
+  state.setNodes([a, b], true, true);
+  assert.equal(await canvasSaves.flushAll(), false);
+  state.undo();
+  assert.equal(await canvasSaves.flushAll(), true);
+  assert.deepEqual(disk!.nodes, [a]);
+});
+
+test('a rejected delete followed by a failed conflict read cannot undo a remote deletion', async t => {
+  const { useAppStore, api, canvasSaves, ApiError } = await loadCanvasStore(t);
+  const a = { id: 'deleted', type: 'text', data: {}, position: { x: 0, y: 0 } };
+  const base = { projectId: 'p', id: 'a', name: 'Scene', revision: 'one', nodes: [a], edges: [] };
+  useAppStore.setState({ activeProjectId: 'p', activeCanvasId: 'a', canvases: { 'p:a': base } });
+  const state = useAppStore.getState();
+  let reads = 0;
+  api.getCanvas = async () => {
+    if (!reads++) throw new TypeError('offline');
+    return { ...base, nodes: [], revision: 'two' };
+  };
+  api.saveCanvas = async (_: string, doc: CanvasDocument) => {
+    if (doc.revision === base.revision) throw new ApiError('conflict', 409);
+    return doc;
+  };
+  state.setNodes([], true, true);
+  assert.equal(await canvasSaves.flushAll(), false);
+  state.undo();
+  assert.equal(await canvasSaves.flushAll(), true);
+  assert.deepEqual(state.getActiveCanvas().nodes, []);
+});

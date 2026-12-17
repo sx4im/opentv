@@ -29,7 +29,7 @@ export function canvasPersistence({
   // A PUT may already be on disk even if its response never arrives. Until
   // the ACK, a subsequent edit cannot safely be diffed against the old base.
   // Omit it so a revision change requires the explicit replacement prompt.
-  const unacknowledged = new Map<string, CanvasDocument>();
+  const unacknowledged = new Map<string, CanvasDocument[]>();
   let warned = false;
   function warnDraft() {
     if (warned || signal.aborted) return;
@@ -105,36 +105,45 @@ export function canvasPersistence({
         // Never replay a failed write against a reloaded or replaced document.
         if (sent !== queued && rebased.get(queued) !== sent) return;
         queued = sent;
-        const previous = unacknowledged.get(key);
-        if (!previous) unacknowledged.set(key, sent);
+        async function put() {
+          const attempts = unacknowledged.get(key) ?? [];
+          unacknowledged.set(key, attempts);
+          try {
+            return await api.saveCanvas(activeProjectId, sent, clientSaveId);
+          } catch (error) {
+            // A 409 definitively rejected this attempt. A transport failure
+            // may hide a commit, even after several earlier offline writes.
+            if (error instanceof ApiError && error.status === 409) {
+              if (!attempts.length) unacknowledged.delete(key);
+            } else if (attempts.at(-1) !== sent) {
+              attempts.push(sent);
+              if (attempts.length > 5) attempts.shift();
+            }
+            throw error;
+          }
+        }
         let saved: CanvasDocument;
         try {
-          saved = await api.saveCanvas(activeProjectId, sent, clientSaveId);
+          saved = await put();
         } catch (error) {
           if (!(error instanceof ApiError) || error.status !== 409 || !sent.revision) throw error;
           const { rebaseConflict } = await import('./reconcileCanvas');
           const { current, merged } = await rebaseConflict({
-            get, set, key, previous, unacknowledged, rebase,
+            get, set, key, unacknowledged, rebase,
             read: () => api.getCanvas(activeProjectId, activeCanvasId, AbortSignal.timeout(6000)),
           });
           // A newer queued write owns the merged snapshot. Otherwise retry once
           // immediately, leaving further conflicts to the bounded backoff.
           if (current !== sent) throw error;
           queued = sent = merged;
-          unacknowledged.set(key, sent);
-          saved = await api.saveCanvas(activeProjectId, sent, clientSaveId);
+          saved = await put();
         }
         if (get().canvases[key] === sent) {
           if (queued === doc) acknowledged.set(doc, saved);
           set(state => ({ canvases: { ...state.canvases, [key]: saved } }));
         } else if (saved !== sent) {
-          const { reconcileCanvas } = await import('./reconcileCanvas');
-          const current = get().canvases[key];
-          if (!current) return;
-          const next = reconcileCanvas(current, saved, sent);
-          unacknowledged.delete(key);
-          rebase(current, next);
-          set(state => ({ canvases: { ...state.canvases, [key]: next } }));
+          const { rebasePending } = await import('./reconcileCanvas');
+          rebasePending({ get, set, key, unacknowledged, rebase }, saved, sent);
         }
       }, departing => {
         unacknowledged.delete(key);
