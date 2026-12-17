@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { build } from 'vite';
-import { launchBrowser } from './helpers/browser.ts';
+import { launchBrowser, resolveChromeBinary } from './helpers/browser.ts';
 
 declare global {
   interface Window {
@@ -160,4 +160,26 @@ test('double Escape still stops the Agent after the first press cancels a mic-of
   assert.deepEqual(await escapeAt(2500), [['project', 'session']]);
   assert.deepEqual(await escapeAt(2550), [['project', 'session']]);
   assert.deepEqual(errors, []);
+});
+
+test('stopping the microphone releases a browser grant that resolves after stop', {
+  skip: !resolveChromeBinary(), timeout: 60_000,
+}, async t => {
+  const { page } = await openCompanion(t);
+  await page.evaluate(() => {
+    const pending = Promise.withResolvers<MediaStream>();
+    const stream = document.createElement('canvas').captureStream();
+    navigator.mediaDevices.getUserMedia = () => pending.promise;
+    Object.assign(window, { grantMic: () => pending.resolve(stream), micTrack: stream.getTracks()[0] });
+    window.setPlatform('MacIntel');
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', altKey: true, bubbles: true }));
+  });
+  await page.waitForSelector('.otv-sk-circle-btn.is-stop');
+  await page.click('.otv-sk-circle-btn.is-stop');
+  await page.waitForSelector('.otv-sk-circle-btn.is-stop', { hidden: true });
+  assert.equal(await page.evaluate(async () => {
+    Reflect.get(window, 'grantMic')();
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    return Reflect.get(window, 'micTrack').readyState;
+  }), 'ended');
 });

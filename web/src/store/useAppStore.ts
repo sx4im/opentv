@@ -4112,6 +4112,7 @@ function createAppStore(
   refreshAgents: async (refresh) => {
     try {
       const discovered = await api.listLocalAgents(refresh);
+      if (get().runtimeConfig.killSwitches?.localAgentsAutoDetect === false) return false;
       set({
         localAgents: selectableAgents(discovered),
         allLocalAgents: discovered,
@@ -4273,15 +4274,8 @@ function createAppStore(
   },
 
   addCustomAgentModel: async (agentId, modelId) => {
-    const trimmed = modelId.trim();
-    if (!trimmed) return;
-    const prevMap = get().userSettings.customAgentModels ?? {};
-    const prevList = prevMap[agentId] ?? [];
-    if (prevList.includes(trimmed)) return;
-    await get().updateUserSettings({
-      customAgentModels: { ...prevMap, [agentId]: [...prevList, trimmed] },
-    });
-    await get().refreshAgents(true);
+    const { addCustomAgentModel } = await import('./agentInspect');
+    await addCustomAgentModel(store, agentId, modelId);
   },
 
   syncSettingsRoute: (section) => {

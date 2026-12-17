@@ -11,7 +11,15 @@ export function useVoiceMedia() {
   const screenStreamRef = useRef<MediaStream | null>(null);
   const screenVideoRef = useRef<HTMLVideoElement | null>(null);
   const active = useRef(true);
+  const micRequest = useRef(0);
+  const displayRequest = useRef(0);
+  const stopAudio = useCallback(() => {
+    micRequest.current++;
+    stop(streamRef.current);
+    streamRef.current = null;
+  }, []);
   const stopScreen = useCallback(() => {
+    displayRequest.current++;
     stop(screenStreamRef.current);
     screenStreamRef.current = null;
     if (screenVideoRef.current) screenVideoRef.current.srcObject = null;
@@ -23,13 +31,14 @@ export function useVoiceMedia() {
     return () => {
       active.current = false;
       stopScreen();
-      stop(streamRef.current);
-      streamRef.current = null;
+      stopAudio();
     };
-  }, [stopScreen]);
+  }, [stopScreen, stopAudio]);
 
   const capture = useCallback(async (display = false) => {
-    if (!active.current) throw new DOMException('Voice session closed', 'AbortError');
+    if (!active.current) return null;
+    const requests = display ? displayRequest : micRequest;
+    const request = ++requests.current;
     const stream = display ? await navigator.mediaDevices.getDisplayMedia({
       video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 5 } },
       audio: false,
@@ -37,14 +46,14 @@ export function useVoiceMedia() {
     } as DisplayMediaStreamOptions) : await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     });
-    if (!active.current) {
+    if (!active.current || request !== requests.current) {
       stop(stream);
-      throw new DOMException('Voice session closed', 'AbortError');
+      return null;
     }
     const ref = display ? screenStreamRef : streamRef;
     stop(ref.current);
     ref.current = stream;
     return stream;
   }, []);
-  return { capture, stopScreen, screenStreamRef, screenVideoRef, streamRef };
+  return { capture, stopScreen, screenStreamRef, screenVideoRef, stopAudio };
 }

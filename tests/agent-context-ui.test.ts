@@ -1245,8 +1245,16 @@ test('deleting a custom Agent removes it locally when the discovery endpoint is 
   api.deleteCustomAgent = async () => { throw new Error('failed'); };
   await assert.rejects(store.getState().deleteCustomAgent(removed.id), /failed/);
   assert.deepEqual(store.getState().customAgents, [removed]);
+  const disabled = store.getState().runtimeConfig;
+  store.setState({ runtimeConfig: { ...disabled, killSwitches: {} } });
+  const late = Promise.withResolvers<unknown[]>();
+  api.listLocalAgents = () => late.promise;
+  const scanning = store.getState().refreshAgents(true);
+  store.setState({ runtimeConfig: disabled });
   api.deleteCustomAgent = async () => {};
   await store.getState().deleteCustomAgent(removed.id);
+  late.resolve([retained, removed]);
+  assert.equal(await scanning, false);
   assert.deepEqual(store.getState().customAgents, []);
   assert.deepEqual(store.getState().allLocalAgents, [retained]);
   assert.deepEqual(store.getState().localAgents, [retained]);
@@ -1310,4 +1318,24 @@ test('a rejected rescan reports failure before the renderer receives the disable
   api.listLocalAgents = async () => [];
   assert.equal(await store.getState().refreshAgents(true), true);
   assert.deepEqual(store.getState().allLocalAgents, []);
+});
+
+test('custom CLI model edits keep saved models and skip rescanning when discovery is disabled', async t => {
+  const { store } = await loadUi(t);
+  const config = store.getState().runtimeConfig;
+  const edits: unknown[] = [];
+  let scans = 0;
+  store.setState({
+    runtimeConfig: { ...config, killSwitches: { localAgentsAutoDetect: false } },
+    userSettings: { customAgentModels: { codex: ['old'] } },
+    updateUserSettings: async (patch: unknown) => { edits.push(patch); },
+    refreshAgents: async () => { scans++; return true; },
+  });
+  await store.getState().addCustomAgentModel('codex', 'old');
+  await store.getState().addCustomAgentModel('codex', ' new ');
+  assert.deepEqual(edits, [{ customAgentModels: { codex: ['old', 'new'] } }]);
+  assert.equal(scans, 0);
+  store.setState({ runtimeConfig: config });
+  await store.getState().addCustomAgentModel('codex', 'other');
+  assert.equal(scans, 1);
 });

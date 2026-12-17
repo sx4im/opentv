@@ -256,7 +256,7 @@ export function VoiceCompanion() {
   });
 
   const audioCtxRef = useRef<AudioContext | null>(null);
-  const { capture, stopScreen, screenStreamRef, screenVideoRef, streamRef } = useVoiceMedia();
+  const { capture, stopScreen, screenStreamRef, screenVideoRef, stopAudio } = useVoiceMedia();
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const micDesiredRef = useRef(false);
   const chunksRef = useRef<Float32Array[]>([]);
@@ -1011,6 +1011,7 @@ export function VoiceCompanion() {
     }
     try {
       const stream = await capture(true);
+      if (!stream) return false;
       const video = document.createElement('video');
       video.srcObject = stream;
       video.muted = true;
@@ -1982,10 +1983,7 @@ export function VoiceCompanion() {
       void audioCtxRef.current.close().catch(() => undefined);
       audioCtxRef.current = null;
     }
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop());
-      streamRef.current = null;
-    }
+    stopAudio();
     chunksRef.current = [];
     preRollRef.current = [];
     browserAccumRef.current = '';
@@ -1996,11 +1994,12 @@ export function VoiceCompanion() {
     setPhase('idle');
     setLevels([4, 6, 8, 5, 7, 5, 4]);
     setEouStatus('已停止收音 · 点击「一键连麦」或按 ⌥Space');
-  }, [cancelSpeculative, clearBrowserTimers, streamRef]);
+  }, [cancelSpeculative, clearBrowserTimers, stopAudio]);
 
   const startWaveformVisualizer = useCallback(async () => {
     try {
       const stream = await capture();
+      if (!stream) return;
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       const ctx = new AudioCtx();
       const source = ctx.createMediaStreamSource(stream);
@@ -2157,6 +2156,7 @@ export function VoiceCompanion() {
   const startWhisperStt = useCallback(async () => {
     try {
       const stream = await capture();
+      if (!stream) return;
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       const ctx = new AudioCtx();
       const source = ctx.createMediaStreamSource(stream);
@@ -2352,6 +2352,7 @@ export function VoiceCompanion() {
 
       wsRef.current = ws;
       const stream = await capture();
+      if (!stream) { ws.close(); return; }
       const AudioCtx =
         window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       const ctx = new AudioCtx();

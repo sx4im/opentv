@@ -110,3 +110,15 @@ export async function deleteCustomAgent(store: StoreApi<AppState>, agentId: stri
   store.setState(s => ({ allLocalAgents: s.allLocalAgents.filter(keep), customAgents: s.customAgents.filter(keep) }));
   if (store.getState().runtimeConfig.killSwitches?.localAgentsAutoDetect !== false) await store.getState().refreshAgents(true);
 }
+
+export async function addCustomAgentModel(store: StoreApi<AppState>, agentId: string, modelId: string) {
+  const trimmed = modelId.trim();
+  if (!trimmed) return;
+  const prevMap = store.getState().userSettings.customAgentModels ?? {};
+  const prevList = prevMap[agentId] ?? [];
+  if (prevList.includes(trimmed)) return;
+  await store.getState().updateUserSettings({
+    customAgentModels: { ...prevMap, [agentId]: [...prevList, trimmed] },
+  });
+  if (store.getState().runtimeConfig.killSwitches?.localAgentsAutoDetect !== false) await store.getState().refreshAgents(true);
+}
