@@ -402,6 +402,23 @@ export function installTests({ nsisFixture, readyFixture, readyOffer, tick, desk
     assert.ok(reopened.navigations.some(url => url.endsWith('/plugins')));
   });
 
+  test('a cancelled manual restart drains queued requests and counts one offline failure', async t => {
+    const f = await readyFixture(t, 'darwin', 'unsupported');
+    f.result.resolve(readyOffer);
+    await f.updates.check('startup');
+    const refresh = Promise.withResolvers();
+    f.updater.checkForUpdates = () => refresh.promise;
+    const restarting = f.bridge.updateReadyAction('restart', '0.1.1', 'settings');
+    await tick();
+    f.app.emit('second-instance', {}, ['exe', '--open-project', 'queued'], f.home);
+    refresh.reject(new Error('offline'));
+    await restarting;
+    await tick();
+    assert.ok(f.navigations.some(url => url.endsWith('/projects/queued/canvas')));
+    assert.deepEqual(f.reports.filter(e => e.type.startsWith('install_')).map(e => e.type), ['install_finished']);
+    assert.equal(f.updates.staged.target, '0.1.1');
+  });
+
   test('a project opened during manual restart takes priority over the old canvas', async t => {
     const f = await readyFixture(t, 'darwin', 'unsupported');
     f.event.sender.mainFrame.url = 'http://localhost/projects/old/canvas';

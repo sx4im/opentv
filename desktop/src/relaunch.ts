@@ -1,14 +1,14 @@
 type PendingUpdates<R> = {
-  prepareInstall(mode: 'quit' | 'restart'): Promise<R>;
+  prepareInstall(mode: 'quit' | 'restart', beforeNative?: () => Promise<boolean>): Promise<R>;
   prepareRelaunch(): void;
 };
 
 // A plain relaunch keeps a downloaded update for a later quit. Handing it to
 // Squirrel or NSIS on this quit would race app.relaunch() for the app bundle.
 export function prepareInstallUnlessRelaunching<R>(relaunching: () => boolean, updates: () => PendingUpdates<R> | undefined) {
-  return async (mode: 'quit' | 'restart'): Promise<R | { status: 'withdrawn' }> => {
+  return async (mode: 'quit' | 'restart', beforeNative?: () => Promise<boolean>): Promise<R | { status: 'withdrawn' }> => {
     const current = updates();
-    if (!relaunching()) return current ? current.prepareInstall(mode) : { status: 'withdrawn' };
+    if (!relaunching()) return current ? current.prepareInstall(mode, beforeNative) : { status: 'withdrawn' };
     current?.prepareRelaunch();
     return { status: 'withdrawn' };
   };

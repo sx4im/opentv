@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { feedUrl, trustedUpdateUrl, validPayload, type UpdateChannel } from './updatePolicy.ts';
 import type { Updater } from './updates.ts';
+export { createUpdatePrompts } from './updatePrompts.ts';
 
 export async function loadUpdater(platform: NodeJS.Platform, env: NodeJS.ProcessEnv, channel: UpdateChannel) {
   const { autoUpdater } = (await import('electron-updater')).default;

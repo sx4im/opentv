@@ -165,9 +165,7 @@ const sidecar: DesktopSidecarManager = new DesktopSidecarManager({
         enqueue({ route: desktopTargetRoute(target) });
       }
     } else if (app.isReady()) {
-      if (target) {
-        pendingOpenTarget = target;
-      }
+      if (target) pendingOpenTarget = target;
       void openMainWindow();
     }
   },
@@ -312,8 +310,8 @@ shutdown = createShutdown(
     staged: () => relaunchAfterStop ? undefined : updates?.staged,
   },
   async (mode, beforeNative) => {
-    if (updates?.staged) relaunch ??= await import('./updateRelaunch.ts');
-    return updates ? updates.prepareInstall(mode, beforeNative) : { status: 'withdrawn' };
+    if (!relaunchAfterStop && updates?.staged) relaunch ??= await import('./updateRelaunch.ts');
+    return prepareInstallUnlessRelaunching(() => Boolean(relaunchAfterStop), () => updates)(mode, beforeNative);
   },
 );
 
@@ -938,7 +936,9 @@ const restartAndInstall: typeof shutdown.restartAndInstall = async (updater, ver
     return;
   }
   const win = mainWindow;
-  if (!win || win.isDestroyed()) return shutdown.restartAndInstall(updater, version);
+  if (!win || win.isDestroyed()) return shutdown.restartAndInstall(updater, version).finally(() => {
+    if (!shutdown.active && (reopenRequested || pending.length)) void openMainWindow();
+  });
   await afterCanvasSave('quit', async () => {
     // Never hide the window or stop the service until the final check succeeds.
     win.setEnabled(false);
@@ -949,6 +949,7 @@ const restartAndInstall: typeof shutdown.restartAndInstall = async (updater, ver
       if (!shutdown.active && !win.isDestroyed()) win.setEnabled(true);
     }
   });
+  if (!shutdown.active && pending.length) void drainActivations();
 };
 
 function createUpdates() {

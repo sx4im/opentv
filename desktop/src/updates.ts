@@ -2,11 +2,9 @@ import type { UpdateStatus } from '../../shared/update-status.ts';
 import type { MacLocation } from './macInstall.ts';
 import type { AppUpdater, Logger } from 'electron-updater';
 import { manualInstaller, requiresUpdate, type UpdateChannel } from './updatePolicy.ts';
-import { readFile, writeFile } from 'node:fs/promises';
-import path from 'node:path';
 
 import { classifyTrackingError } from '../../shared/tracking-config.ts';
-import type { UpdateErrorCategory, UpdateEvent, UpdateTrigger } from './updateTracking.ts';
+import type { UpdateEvent, UpdateTrigger } from './updateTracking.ts';
 import { notificationErrorCategory } from './notificationErrors.ts';
 
 export { notificationErrorCategory };
@@ -152,7 +150,7 @@ function displayVersion(value: unknown): string | undefined {
 
 type UpdateNotice = 'move' | 'development' | 'unsupported' | 'current' | 'failed' | 'download' | 'open';
 
-interface UpdateOptions {
+export interface UpdateOptions {
   logger?: Logger;
   notify: (notice: UpdateNotice) => Promise<void>;
   packaged: boolean;
@@ -199,7 +197,7 @@ export function createDesktopUpdates({
   let total: number | undefined;
   let closing = false;
   let mandatoryTarget: string | undefined;
-  const prompted = new Set<string>();
+  let prompts: ReturnType<typeof import('./updatePrompts.ts').createUpdatePrompts> | undefined;
   const enabled = packaged && channel !== 'none';
   const installer = manualInstaller(channel, platform, arch);
   let retry: ReturnType<typeof setTimeout> | undefined;
@@ -273,7 +271,7 @@ export function createDesktopUpdates({
       clearTimeout(timer);
       if (!armed) {
         if (mode === 'restart' || beforeNative) closing = false;
-        if (reason) report?.({ type: 'install_skipped', target: downloaded, reason });
+        if (reason && !(mode === 'restart' && reason === 'offline')) report?.({ type: 'install_skipped', target: downloaded, reason });
         if (downloaded && !offline && !cancelled) invalidate();
       }
     }
@@ -300,39 +298,6 @@ export function createDesktopUpdates({
     }
   }
 
-  async function offerRestart(ready: Updater, target: string) {
-    const prompt = { target, prompt: 'restart' } as const;
-    let restart;
-    try {
-      restart = await confirmRestart(target, () => report?.({ type: 'prompt_shown', ...prompt }));
-    } catch (error) {
-      report?.({ type: 'prompt_failed', ...prompt, action: 'show', ...failure(error) });
-      return 'failed' as const;
-    }
-    if (restart === undefined) return;
-    report?.({ type: 'prompt_choice', ...prompt, choice: restart ? 'restart_install' : 'later' });
-    if (restart) await restartAndInstall(ready, target);
-  }
-
-  async function notifyReady(ready: Updater, target: string) {
-    const prompt = { target, prompt: 'notification' } as const;
-    let clicked = false;
-    const restart = () => {
-      if (clicked || closing || downloaded !== target) return;
-      clicked = true;
-      report?.({ type: 'prompt_choice', ...prompt, choice: 'restart_install' });
-      void restartAndInstall(ready, target);
-    };
-    const failed = (error?: unknown) => report?.({
-      type: 'prompt_failed', ...prompt, action: 'show', outcome: 'failure', error_category: notificationErrorCategory(error),
-    });
-    try {
-      await showReady(target, restart, () => report?.({ type: 'prompt_shown', ...prompt }), failed);
-    } catch (error) {
-      failed(error);
-    }
-  }
-
   async function run(trigger: UpdateTrigger): Promise<UpdateNotice | void | 'refresh'> {
     if (!enabled) return 'development';
     const portable = platform === 'win32' && Boolean(env.PORTABLE_EXECUTABLE_FILE || env.PORTABLE_EXECUTABLE_DIR);
@@ -348,7 +313,11 @@ export function createDesktopUpdates({
     let result;
     try {
       if (!updater) {
-        const { restrictDownloads, observeDownloadMode } = await import('./updateDownloads.ts');
+        const { restrictDownloads, observeDownloadMode, createUpdatePrompts } = await import('./updateDownloads.ts');
+        prompts = createUpdatePrompts({
+          userData, promptRelease, openExternal, showReady, confirmRestart, restartAndInstall, installer, report, failure,
+          manual: () => manual, current: target => !closing && downloaded === target,
+        });
         updater = await load();
         if (logger) updater.logger = logger;
         updater.on('error', () => {});
@@ -414,7 +383,7 @@ export function createDesktopUpdates({
       if (!result || (result.isUpdateAvailable && !version)) return 'failed';
       return result.isUpdateAvailable ? 'move' : 'current';
     }
-    if (downloaded) return mandatoryTarget ? enforce(mandatoryTarget) : manual ? offerRestart(updater, downloaded) : undefined;
+    if (downloaded) return mandatoryTarget ? enforce(mandatoryTarget) : manual ? prompts!.offerRestart(updater, downloaded) : undefined;
     if (mandatoryTarget && !result?.isUpdateAvailable) return enforce(mandatoryTarget);
     if (!result) return 'failed';
     if (!result.isUpdateAvailable) return 'current';
@@ -445,31 +414,11 @@ export function createDesktopUpdates({
     if (mandatoryTarget) return enforce(mandatoryTarget);
     if (!version) return 'failed';
     if (canInstall) {
-      if (manual) return offerRestart(updater, version);
-      return notifyReady(updater, version);
+      if (manual) return prompts!.offerRestart(updater, version);
+      return prompts!.notifyReady(updater, version);
     }
 
-    if (!manual && prompted.has(version)) return;
-    const prompt = { target: version, prompt: 'release' } as const;
-    const shown = () => report?.({ type: 'prompt_shown', ...prompt });
-    let action: 'show' | 'open' | 'skip' = 'show';
-    try {
-      const file = path.join(userData, 'skipped-release.txt');
-      const skipped = await readFile(file, 'utf8').catch(() => '');
-      if (!manual && skipped === version) return;
-      const choice = await promptRelease(version, shown);
-      if (!choice) return;
-      prompted.add(version);
-      report?.({ type: 'prompt_choice', ...prompt,
-        choice: choice === 'skip' ? 'skip_version' : choice === 'open' ? 'open_download' : 'later' });
-      if (choice === 'later') return;
-      action = choice;
-      if (choice === 'skip') await writeFile(file, version, 'utf8');
-      if (choice === 'open') await openExternal(installer);
-    } catch (error) {
-      report?.({ type: 'prompt_failed', ...prompt, action, ...failure(error) });
-      return action === 'open' ? 'open' : 'failed';
-    }
+    return prompts!.offerRelease(version);
   }
 
   function check(source: UpdateTrigger) {
