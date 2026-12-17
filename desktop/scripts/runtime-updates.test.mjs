@@ -171,3 +171,42 @@ test('the explicit retry in a required dialog can download with background trans
   assert.deepEqual(attempts, [false, true]);
   assert.equal(updates.staged.target, '0.1.4');
 });
+
+test('a minimum arriving during an ordinary restart dialog is enforced after dismissal', async t => {
+  const shown = Promise.withResolvers();
+  const dismissed = Promise.withResolvers();
+  const prompts = [];
+  const updater = Object.assign(new EventEmitter(), {
+    async checkForUpdates() {
+      return { isUpdateAvailable: true, updateInfo: { version: '0.1.5' }, downloadPromise: Promise.resolve() };
+    },
+  });
+  const updates = createDesktopUpdates({
+    platform: 'win32', env: {}, packaged: true, currentVersion: '0.1.3', load: async () => updater,
+    confirmRestart: async () => { shown.resolve(); return dismissed.promise; },
+    required: async version => { prompts.push(version); return 'quit'; },
+  });
+  t.after(updates.start(new EventEmitter()));
+  const check = updates.check('manual');
+  await shown.promise;
+  updates.applyRuntimeConfig({ minAppVersion: '0.1.4' });
+  dismissed.resolve(false);
+  await check;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(prompts, ['0.1.5']);
+});
+
+test('a failed restart retains the signed policy received while revalidating', async t => {
+  const { updates, updater, checks, prompts } = fixture(t);
+  await updates.check('startup');
+  const metadata = Promise.withResolvers();
+  updater.next = () => metadata.promise;
+  const preparing = updates.prepareInstall();
+  updates.applyRuntimeConfig({ minAppVersion: '0.1.6', killSwitches: { autoUpdateDownload: false } });
+  metadata.resolve(null);
+  await preparing;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(updates.mandatory, true);
+  assert.deepEqual(prompts, [['0.1.6', false]]);
+  assert.deepEqual(checks, [true, false, false]);
+});

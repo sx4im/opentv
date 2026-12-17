@@ -1,6 +1,6 @@
 import { installDesktopExtraCa } from './desktop-extra-ca.ts';
 import { cleanupLocalIntegrations } from './mcp/cleanup.ts';
-import { ChildProcessRegistry } from './child-processes.ts';
+import { ChildProcessRegistry, withJobSignal } from './child-processes.ts';
 import { ArchiveTooLarge, receiveArchive } from './projects/archive-upload.ts';
 import { fileValidator } from './file-cache.ts';
 import { desktopRuntimeConfig, type RuntimeConfigStore } from './signed-config/store.ts';
@@ -3669,12 +3669,13 @@ export async function createServer(
   app.route(standaloneApiPrefix, api);
   app.route(hostedApiPrefix, api);
   // Keep the transcribe handler after the API wildcard so the guard sees its registered route last.
+  let voiceWork = new AbortController();
   const voice = standaloneApiPrefix + '/voice-companion';
   app.use(voice + '/*', async (c, next) => {
     await initialPolicy;
-    if (config().killSwitches?.openSkydive !== false ||
-        c.req.path === voice + '/local-models/cancel' || c.req.path === voice + '/local-models/stop') return next();
-    return unavailable(c);
+    if (c.req.path === voice + '/local-models/cancel' || c.req.path === voice + '/local-models/stop') return next();
+    if (config().killSwitches?.openSkydive === false) return unavailable(c);
+    return withJobSignal(voiceWork.signal, next);
   });
   app.route(voice, voiceCompanionRoutes(providers));
 
@@ -3875,6 +3876,8 @@ export async function createServer(
       desktopPolicy(snapshot);
       if (snapshot.killSwitches?.localH3Install === false) cancelLocalH3(providers);
       if (snapshot.killSwitches?.openSkydive === false) {
+        voiceWork.abort();
+        voiceWork = new AbortController();
         void stopLocalModelProcesses().catch(() => console.warn('Could not stop local voice models'));
       }
     });

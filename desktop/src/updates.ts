@@ -259,6 +259,7 @@ export function createDesktopUpdates({
   let recommended: string | undefined;
   let background = true;
   let started = false;
+  let policyCheck = false;
   let transfer: { cancel(): void } | undefined;
   let backgroundCheck = false;
   const prompted = new Set<string>();
@@ -279,7 +280,7 @@ export function createDesktopUpdates({
   }
 
   function applyRuntimeConfig(config: Pick<RuntimeConfig, 'minAppVersion' | 'recommendedMinVersion' | 'killSwitches'>) {
-    if (!enabled || closing) return;
+    if (!enabled) return;
     const needed = (value?: string) => value && requiresUpdate(currentVersion, value, value) ? value : undefined;
     const next = needed(config.minAppVersion);
     const suggestion = needed(config.recommendedMinVersion);
@@ -294,7 +295,16 @@ export function createDesktopUpdates({
     if (downloaded && belowMinimum(downloaded)) invalidate();
     updateRequirement();
     if (!mandatoryTarget) clearTimeout(retry);
-    if (started && recheck) void check('scheduled');
+    if (started && recheck) policyCheck = true;
+    resumePolicyCheck();
+  }
+
+  // A policy change can arrive after an ordinary dialog has opened or during
+  // the final metadata check. Retry once the running app owns the updater again.
+  function resumePolicyCheck() {
+    if (!started || !policyCheck || closing || pending) return;
+    policyCheck = false;
+    if (minimum || recommended) void check('scheduled');
   }
 
   function payloadIdentity(info: { files?: { url: string; sha512: string }[] }) {
@@ -332,6 +342,7 @@ export function createDesktopUpdates({
         return { status: 'withdrawn' };
       }
       if (platform === 'darwin' && !await verifyMacUpdate(nativeMacUpdater)) return { status: 'withdrawn' };
+      if (!downloaded) return { status: 'withdrawn' };
       ready.autoInstallOnAppQuit = true;
       armed = true;
       return { status: 'ready' };
@@ -342,6 +353,7 @@ export function createDesktopUpdates({
       if (!armed) {
         if (mode === 'restart') closing = false;
         if (downloaded) invalidate();
+        resumePolicyCheck();
       }
     }
   }
@@ -356,6 +368,7 @@ export function createDesktopUpdates({
 
   async function enforce(target: string) {
     if (!required || closing) return;
+    policyCheck = false;
     if (downloaded && !belowMinimum(downloaded)) target = downloaded;
     const choice = await required(target, downloaded === target, installer);
     if (choice === 'quit' || !choice || closing || !mandatoryTarget) return;
@@ -379,7 +392,7 @@ export function createDesktopUpdates({
     }
     if (restart === undefined) return;
     report?.({ type: 'prompt_choice', ...prompt, choice: restart ? 'restart_install' : 'later' });
-    if (restart) await restartAndInstall(ready, target);
+    if (restart && downloaded === target) await restartAndInstall(ready, target);
   }
 
   async function notifyReady(ready: Updater, target: string) {
@@ -551,6 +564,7 @@ export function createDesktopUpdates({
         pending = undefined;
         backgroundCheck = false;
         manual = false;
+        resumePolicyCheck();
       });
     return pending;
   }

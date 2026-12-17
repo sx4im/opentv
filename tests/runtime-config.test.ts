@@ -562,3 +562,34 @@ test('startup waits for the initial signed switches before touching detected MCP
   assert.deepEqual((await status.json()).newHosts, []);
   assert.equal(await readFile(hostFile, 'utf8'), existing);
 });
+
+test('disabling voice aborts pending model work before it can spawn a downloader', async t => {
+  const f = await fixture(t);
+  const home = f.options.home;
+  const env = manageOpenDesignFixture(t, home);
+  env.setEnvironment({ HOME: home, USERPROFILE: home, PATH: '', OPENTV_HOME: home, OPENTV_TELEMETRY: '0' });
+  const studio = await createServer({
+    runtimeConfig: f.store, projectsDir: path.join(home, 'projects'), configPath: path.join(home, 'config.json'),
+    templatesPath: path.join(home, 'templates.json'), enableWatcher: false, writeRuntimeState: false,
+  });
+  env.trackStudio(studio);
+  await studio.listen(0, '127.0.0.1');
+  await f.store.refresh();
+  const probing = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  t.mock.method(globalThis, 'fetch', async () => {
+    probing.resolve();
+    await finish.promise;
+    return new Response(null, { status: 200 });
+  });
+  const pending = studio.app.request('/api/voice-companion/local-models/download', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"id":"whisper-base-global"}',
+  });
+  await probing.promise;
+  f.advance(envelope(2, { killSwitches: { openSkydive: false } }));
+  await f.store.refresh();
+  finish.resolve();
+  const response = await pending;
+  assert.equal(response.status, 400);
+  assert.equal((await response.json()).ok, false);
+});
