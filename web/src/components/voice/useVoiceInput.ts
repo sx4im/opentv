@@ -19,6 +19,12 @@ export interface VoiceStatus {
   defaultVisionModel?: string;
 }
 
+// An HTTP health probe cannot rule out an upgrade-only server. Require a real
+// WebSocket handshake before requesting microphone access in streaming mode.
+export function canTryStreaming(status: VoiceStatus) {
+  return Boolean(status.streamingAsrReady || status.streamingAsrWsUrl);
+}
+
 export function useVoiceInput(engine: OpenSkydiveSttEngine, locale: string) {
   const [micNotice, setMicNotice] = useState<'checking' | 'model' | 'unreachable' | 'microphone' | null>(null);
   const micStartRef = useRef<AbortController | null>(null);
@@ -45,7 +51,7 @@ export function useVoiceInput(engine: OpenSkydiveSttEngine, locale: string) {
       if (signal.aborted) return;
       if (!status) {
         setMicNotice('unreachable');
-      } else if ((engine === 'stream' && status.streamingAsrReady) || status.sensevoiceReady || status.whisperReady) {
+      } else if ((engine === 'stream' && canTryStreaming(status)) || status.sensevoiceReady || status.whisperReady) {
         await start(status, signal);
       } else {
         setMicNotice('model');

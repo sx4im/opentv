@@ -1158,13 +1158,11 @@ async function planTurnWithCloudRouter(input: {
 
 async function probeVoiceService(endpoint: string, kind: 'transcription' | 'stream' | 'health', request: typeof fetch) {
   const signal = AbortSignal.timeout(800);
-  const url = kind === 'transcription' ? new URL(endpoint).origin : endpoint;
-  const root = await request(`${url}/`, { signal });
+  const route = await request(kind === 'transcription' ? endpoint : `${endpoint}/`, { signal });
   // Upgrade-only WebSocket servers reject ordinary HTTP requests.
-  if (kind === 'stream') return root.ok || root.status === 426;
-  if (kind !== 'transcription' || ![404, 405].includes(root.status)) return root.ok;
+  if (kind === 'stream') return route.ok || route.status === 426;
+  if (kind === 'health') return route.ok;
   // A POST-only ASR route can exist without a landing page. Never send test audio.
-  const route = await request(endpoint, { signal });
   const allow = route.headers.get('allow');
   return route.ok || (route.status === 405 && (!allow || /\bPOST\b/i.test(allow)));
 }

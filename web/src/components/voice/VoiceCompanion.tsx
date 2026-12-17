@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { Button } from 'open-design-ui/button';
 import { voiceApi } from '../../api/voice-companion';
-import { connectStreamingAsr, openVoiceCapture, useVoiceInput, type VoiceStatus } from './useVoiceInput';
+import { canTryStreaming, connectStreamingAsr, openVoiceCapture, useVoiceInput, type VoiceStatus } from './useVoiceInput';
 import { useI18n } from '../../store/useI18n';
 import { getHost, nativePermissions, type NativePermissionSnapshot } from '../../host';
 import { buildWorkspacePath, homeTabToPath } from '../../router/paths';
@@ -2773,7 +2773,7 @@ export function VoiceCompanion() {
     if (sttEngine === 'browser' && browserSttAvailable) return startBrowserStt();
     await checkVoiceInput(async (status, signal) => {
       setBackendStatus(status);
-      if (sttEngine === 'stream' && status.streamingAsrReady) {
+      if (sttEngine === 'stream' && canTryStreaming(status)) {
         await startStreamingAsr(status, signal);
       } else {
         await startWhisperStt(signal);
