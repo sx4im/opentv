@@ -515,6 +515,9 @@ test('each version shows the ready notice at most three times across launches', 
   const third = launch();
   assert.deepEqual(third.sent, [{ version: '0.1.3', dismissed: true, exhausted: true }]);
   third.banner.shown('0.1.3');
+  third.banner.later('0.1.3');
+  assert.deepEqual(reports.at(-1), { type: 'prompt_choice', prompt: 'banner', target: '0.1.3', choice: 'later' });
+  assert.equal(timers.length, 0);
   assert.equal(reports.filter(event => event.type === 'prompt_shown').length, 3);
   // A newer staged version starts a new count. A corrupt store never blocks it.
   third.banner.sync('0.1.4');

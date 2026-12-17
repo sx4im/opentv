@@ -129,6 +129,27 @@ test('each four-hour poll draws fresh jitter up to fifteen minutes either way', 
 });
 
 export function installTests({ nsisFixture, readyFixture, readyOffer, tick, desktopFixture }) {
+  test('a retry after timeout ignores the old NSIS response and checks again for withdrawal', async t => {
+    const { updates, updater, url, sha512 } = await nsisFixture(t);
+    await updates.check('startup');
+    const slow = Promise.withResolvers();
+    let requests = 0;
+    updater.httpExecutor.request = async () => ++requests === 1
+      ? slow.promise : JSON.stringify({ version: '1.2.2', files: [{ url, sha512 }] });
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const first = updates.prepareInstall();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(requests, 1);
+    t.mock.timers.tick(3000);
+    assert.equal((await first).status, 'offline');
+    assert.equal(updates.staged.target, '1.2.3');
+    const retry = updates.prepareInstall();
+    slow.resolve(JSON.stringify({ version: '1.2.3', files: [{ url, sha512 }] }));
+    assert.equal((await retry).status, 'withdrawn');
+    assert.equal(requests, 2);
+    assert.equal(updater.autoInstallOnAppQuit, false);
+  });
+
   test('offline quit disarms NSIS within three seconds without losing the package or claiming installation', async t => {
     const fixture = await nsisFixture(t);
     const { updates, events, updater, calls } = fixture;
@@ -694,4 +715,21 @@ test('a download finishing during exit still reports success without staging or 
   assert.deepEqual(events.map(e => e.type), ['check_started', 'check_finished', 'download_started', 'download_finished']);
   assert.equal(events.at(-1).outcome, 'success');
   assert.equal(updates.staged, undefined);
+});
+
+test('update handoff restores a valid archive with a Windows drive prefix, spaces and Unicode', async t => {
+  const { findActivation } = await import('../src/activation.ts');
+  const { save, consume } = await import('../src/updateRelaunch.ts');
+  const { writeFile } = await import('node:fs/promises');
+  const profile = await mkdtemp(path.join(os.tmpdir(), 'handoff-'));
+  t.after(() => rm(profile, { recursive: true, force: true }));
+  const name = (process.platform === 'win32' ? '' : 'C:\\') + '中文 project.opendesign-tv.zip';
+  const file = path.join(profile, name);
+  await writeFile(file, 'archive');
+  const activation = findActivation([process.platform === 'win32' ? file : name], false, profile);
+  assert.deepEqual(activation, { file });
+  save(profile, '0.1.4', [activation]);
+  const queue = [];
+  consume(profile, '0.1.4', false, queue);
+  assert.deepEqual(queue, [activation]);
 });

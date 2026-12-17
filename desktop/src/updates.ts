@@ -214,6 +214,17 @@ export function createDesktopUpdates({
     changed?.();
   }
 
+  // electron-updater coalesces in-flight checks. A timed-out response must
+  // never authorize an install requested later. Wait within the same deadline
+  // for the old request to settle, then ask for fresh metadata.
+  let checking: Promise<void> | undefined;
+  function readFeed(client: Updater) {
+    const request = client.checkForUpdates();
+    const clear = () => { checking = undefined; };
+    checking = request.then(clear, clear);
+    return request;
+  }
+
   // Never hand a ZIP to ShipIt until shutdown. Once Squirrel has staged it,
   // changing autoInstallOnAppQuit cannot withdraw it. NSIS consults this flag
   // from its quit hook, so disarm it while refreshing the feed.
@@ -233,7 +244,10 @@ export function createDesktopUpdates({
       ready.allowDowngrade = false;
       if (!downloaded) return { status: 'withdrawn' };
       const fresh = await Promise.race([
-        ready.checkForUpdates(),
+        (async () => {
+          if (checking) await checking;
+          return offline ? null : readFeed(ready);
+        })(),
         new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 3000).unref(); }),
       ]);
       if (!fresh) {
@@ -347,7 +361,7 @@ export function createDesktopUpdates({
       // Channel changes in electron-updater can re-enable downgrades.
       updater.allowDowngrade = false;
       updater.autoDownload = !check.metadata_only;
-      result = await updater.checkForUpdates();
+      result = await readFeed(updater);
     } catch (error) {
       if (updater && !downloaded) updater.autoInstallOnAppQuit = false;
       status?.({ failure: updateErrorCategory(error) });

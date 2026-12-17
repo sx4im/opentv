@@ -88,7 +88,7 @@ export function createUpdateBanner({
     },
     later(version: string) {
       const current = state();
-      if (!current || current.dismissed || current.version !== version) return;
+      if (!current || (current.dismissed && !current.exhausted) || current.version !== version) return;
       snoozed = { version, until: now() + snoozeMs };
       report({ type: 'prompt_choice', target: version, prompt: 'banner', choice: 'later' });
       publish();

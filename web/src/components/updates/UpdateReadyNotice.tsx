@@ -43,7 +43,10 @@ export function UpdateReadyNotice({ update }: { update: UpdateReadyState }) {
       <div>{t.body}</div>
       <div className="otv-login-actions">
         <Button size="sm" variant="ghost" data-testid="update-ready-later"
-          onClick={() => update.exhausted ? setExpanded(false) : void sendUpdateReadyAction('later', version)}>
+          onClick={() => {
+            setExpanded(false);
+            void sendUpdateReadyAction('later', version);
+          }}>
           {t.later}
         </Button>
         <Button size="sm" variant="primary" data-testid="update-ready-restart" disabled={restarting}
