@@ -96,7 +96,7 @@ async function loadCanvasStore(t: TestContext) {
   });
   Object.assign(globalThis, {
     document: { documentElement: { setAttribute() {}, style: {} } },
-    window: { matchMedia: () => ({ matches: false }), setTimeout() {}, clearTimeout() {} },
+    window: { confirm: () => true, matchMedia: () => ({ matches: false }), setTimeout() {}, clearTimeout() {} },
   });
   const { useAppStore, initializeStore } = await server.ssrLoadModule('/src/store/useAppStore.ts');
   session = initializeStore({ get: () => null, set() {} });
@@ -537,4 +537,28 @@ test('a failed account bootstrap warns once without blocking a standalone save',
   assert.equal(saves, 2);
   assert.equal(warnings.length, 1);
   assert.match(warnings[0], /Local recovery is unavailable/);
+});
+
+test('ambiguous Undo asks before overwriting a deletion by another writer', async t => {
+  const { useAppStore, api, canvasSaves, ApiError } = await loadCanvasStore(t);
+  const a = { id: 'deleted', type: 'text', data: {}, position: { x: 0, y: 0 } };
+  const base = { projectId: 'p', id: 'a', name: 'Scene', revision: 'one', nodes: [a], edges: [] };
+  useAppStore.setState({ activeProjectId: 'p', activeCanvasId: 'a', canvases: { 'p:a': base }, locale: 'en-US' });
+  const state = useAppStore.getState();
+  const prompts: string[] = [];
+  window.confirm = message => { prompts.push(String(message)); return false; };
+  let attempts = 0;
+  api.getCanvas = async () => ({ ...base, nodes: [], revision: 'two' });
+  api.saveCanvas = async (_: string, doc: CanvasDocument) => {
+    if (!attempts++) throw new TypeError('offline');
+    if (doc.revision === base.revision) throw new ApiError('conflict', 409);
+    return doc;
+  };
+  state.setNodes([], true, true);
+  assert.equal(await canvasSaves.flushAll(), false);
+  state.undo();
+  assert.equal(await canvasSaves.flushAll(), true);
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0], /last save/i);
+  assert.deepEqual(state.getActiveCanvas().nodes, []);
 });

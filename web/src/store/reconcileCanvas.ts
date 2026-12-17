@@ -82,7 +82,7 @@ export function rebasePending(
 }
 
 export async function rebaseConflict(
-  context: RebaseContext, sent: CanvasDocument,
+  context: RebaseContext, sent: CanvasDocument, confirmAmbiguousSave: (locale: AppState['locale']) => boolean,
   read: (projectId: string, id: string, signal: AbortSignal) => Promise<CanvasDocument>,
 ) {
   const { get, set, key, unacknowledged, rebase } = context;
@@ -97,22 +97,29 @@ export async function rebaseConflict(
   // A lost response may be followed by independent job output. Use the
   // attempted write only where its individual effects are visible on disk.
   const prior = unacknowledged.get(key)?.filter(doc => doc.revision === current.revision) ?? [];
-  // The sidecar stamps its own timestamp and revision. If all editable
-  // content matches a sent snapshot, this is a lost ACK, not a remote edit.
+  // Even an exact match could be another writer making the same edit.
+  // Ask only when assuming a lost response changes the actual merge.
   const { name, viewport, consistencyLock, nodes, edges } = latest;
   const committed = prior.find(doc => doc.name === name && equal(doc.viewport, viewport) &&
     equal(doc.consistencyLock, consistencyLock) && equal(doc.nodes, nodes) && equal(doc.edges, edges));
-  if (committed) {
-    rebasePending(context, latest, committed);
-    return get().canvases[key];
+  const independent = reconcileCanvas(current, latest);
+  let merged = independent;
+  let keepHistory = false;
+  if (prior.length) {
+    const retry = committed ? reconcileCanvas(current, latest, committed) : reconcileCanvas(current, latest, undefined, ...prior);
+    if (equal(retry, independent) || confirmAmbiguousSave(get().locale)) {
+      merged = retry;
+      keepHistory = Boolean(committed);
+    }
   }
-  const merged = reconcileCanvas(current, latest, undefined, ...prior);
   unacknowledged.delete(key);
   set(state => ({
     canvases: { ...state.canvases, [key]: merged },
-    historyPast: { ...state.historyPast, [key]: [{ nodes, edges, fields: { name, viewport, consistencyLock } }] },
-    historyFuture: { ...state.historyFuture, [key]: [] },
-    ...(state.getActiveCanvas() === current && { canUndo: true, canRedo: false }),
+    ...(!keepHistory && {
+      historyPast: { ...state.historyPast, [key]: [{ nodes, edges, fields: { name, viewport, consistencyLock } }] },
+      historyFuture: { ...state.historyFuture, [key]: [] },
+      ...(state.getActiveCanvas() === current && { canUndo: true, canRedo: false }),
+    }),
   }));
   rebase(current, merged);
   return merged;

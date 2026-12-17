@@ -120,14 +120,19 @@ async function database() {
 }
 
 // Read only index keys during pruning, never load unrelated canvas content.
-function prune(store: IDBObjectStore, keep?: DraftKey[]) {
+// Bound each active writer separately. Only the recovery scan, with Web
+// Locks ownership information, may evict abandoned slots across writers.
+function prune(store: IDBObjectStore, eligible: (key: DraftKey) => boolean, keep?: DraftKey[]) {
   const cursor = store.index('savedAt').openKeyCursor(null, 'prev');
   let count = 0;
   cursor.onsuccess = () => {
     const item = cursor.result;
     if (!item) return;
-    if (Number(item.key) < Date.now() - retention || ++count > maxDrafts) store.delete(item.primaryKey);
-    else keep?.push(item.primaryKey as DraftKey);
+    const key = item.primaryKey as DraftKey;
+    if (eligible(key)) {
+      if (Number(item.key) < Date.now() - retention || ++count > maxDrafts) store.delete(key);
+      else keep?.push(key);
+    }
     item.continue();
   };
 }
@@ -179,9 +184,9 @@ let writer: string | undefined;
 export async function availableDrafts(scope: string, locks: LockManager | null = navigator.locks) {
   if (!locks?.query) return [];
   const keys: DraftKey[] = [];
-  await transaction(store => prune(store, keys));
   const live = new Set((await locks.query()).held?.map(lock => lock.name));
-  return keys.filter(key => key[0] === scope && key[4] !== writer && !live.has(lockPrefix + key[4]));
+  await transaction(store => prune(store, key => key[4] !== writer && !live.has(lockPrefix + key[4]), keys));
+  return keys.filter(key => key[0] === scope);
 }
 
 // Serialize recovery with other tabs' restore and discard decisions. Keep the
@@ -233,7 +238,7 @@ export function captureDraft(
     if (payload) {
       void transaction(store => {
         store.put({ savedAt: Date.now(), payload, writeId }, key);
-        prune(store);
+        prune(store, slot => slot[4] === key[4]);
       }).catch(warn);
     } else {
       warn();

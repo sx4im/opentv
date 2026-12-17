@@ -2,6 +2,8 @@ import { openskydiveZh } from './openskydive.ts';
 
 export const zh = {
   canvasDraft: {
+    ambiguous: '上次保存未收到确认，磁盘上的画布也有变动。对有分歧的内容，选择“确定”保留你的编辑，选择“取消”保留磁盘上的改动。',
+    blocked: '请先保存当前改动，再重新打开画布恢复草稿。',
     confirmDiscard: '画布保存失败。确定放弃未保存的更改并离开吗？选择取消可留在此处重试。',
     title: '恢复未保存的改动？',
     open: '查看草稿',

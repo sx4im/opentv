@@ -59,7 +59,10 @@ export function CanvasDraftRecovery() {
       void navigate(buildWorkspacePath(key[2], 'canvas', key[3]));
     } else if (current) {
       void claimDraft(key, latest => restore(key, latest, current))
-        .then(consumed => { if (consumed) dismiss(); })
+        .then(consumed => {
+          dismiss();
+          if (!consumed) pushToast(copy.blocked, 'error');
+        })
         .catch(() => pushToast(copy.unavailable, 'error'));
     }
   }

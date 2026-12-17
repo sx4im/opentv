@@ -207,3 +207,85 @@ test('the discard prompt remains usable after losing the sidecar and its JS chun
     clearTimeout(timer);
   }
 });
+
+test('pruning skips drafts held by another live renderer', async t => {
+  const fixture = await fixtureForDraft(t);
+  if (!fixture) return;
+  const { open, route, selector } = fixture;
+  const first = await open(route);
+  await first.waitForSelector(selector);
+  await first.waitForFunction(async () => (await indexedDB.databases()).some(db => db.name === 'opentv-canvas-drafts'));
+  await first.evaluate(async () => {
+    await new Promise<void>(resolve => {
+      void navigator.locks.request('opentv-canvas:live', () => {
+        resolve();
+        return new Promise<void>(() => {});
+      });
+    });
+    const db = await new Promise<IDBDatabase>(resolve => {
+      const request = indexedDB.open('opentv-canvas-drafts');
+      request.onsuccess = () => resolve(request.result);
+    });
+    const tx = db.transaction('drafts', 'readwrite');
+    const store = tx.objectStore('drafts');
+    for (let i = 0; i < 13; i++) {
+      store.put({ savedAt: Date.now() - (13 - i) * 1000 }, ['local', '/other', 'other', String(i), i ? 'closed' : 'live']);
+    }
+    await new Promise<void>(resolve => { tx.oncomplete = () => resolve(); });
+    db.close();
+  });
+  const next = await open(route);
+  await next.waitForSelector(selector);
+  await next.waitForFunction(async () => (await indexedDB.databases()).some(db => db.name === 'opentv-canvas-drafts'));
+  const count = await next.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>(resolve => {
+      const request = indexedDB.open('opentv-canvas-drafts');
+      request.onsuccess = () => resolve(request.result);
+    });
+    const records = db.transaction('drafts').objectStore('drafts').count();
+    db.close();
+    return new Promise<number>(resolve => { records.onsuccess = () => resolve(records.result); });
+  });
+  assert.equal(count, 13);
+});
+
+test('an edit made during draft lookup explains why recovery was postponed and keeps the orphan', async t => {
+  const fixture = await fixtureForDraft(t);
+  if (!fixture) return;
+  const { open, route, selector, endpoint } = fixture;
+  const page = await open(route);
+  await page.waitForSelector(selector);
+  await page.setRequestInterception(true);
+  page.on('request', req => {
+    if (req.method() === 'PUT' && req.url() === endpoint) void req.abort();
+    else void req.continue();
+  });
+  const edit = async () => {
+    const failed = page.waitForRequest(req => req.method() === 'PUT' && req.url() === endpoint);
+    await page.locator(selector + ' .otv-node-eyebrow-title').click();
+    await page.keyboard.press('Delete');
+    await failed;
+  };
+  await edit();
+  await page.evaluateOnNewDocument(() => {
+    const query = navigator.locks.query.bind(navigator.locks);
+    const lookup = Promise.withResolvers<void>();
+    Object.assign(window, { releaseLookup: lookup.resolve });
+    navigator.locks.query = async () => {
+      await lookup.promise;
+      return query();
+    };
+  });
+  page.once('dialog', dialog => void dialog.accept());
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForSelector(selector);
+  await edit();
+  await page.evaluate(() => (window as Window & { releaseLookup?: () => void }).releaseLookup?.());
+  const button = '[data-testid="canvas-draft-restore"]';
+  await page.waitForSelector(button);
+  await page.locator(button).click();
+  await page.waitForFunction(() => document.body.innerText.includes('Save your current changes'), { timeout: 5000 });
+  await page.waitForSelector(button, { hidden: true });
+  const reopened = await open(route);
+  await reopened.waitForSelector(button);
+});
