@@ -238,8 +238,9 @@ export function installTests({ nsisFixture, readyFixture, readyOffer, tick, desk
   });
 
   test('a Dock or project activation during automatic revalidation cancels before Squirrel and reopens', async t => {
-    for (const project of [false, true]) {
-      const f = await readyFixture(t, 'darwin', 'unsupported');
+    for (const project of [false, true, 'studio']) {
+      let focus;
+      const f = await readyFixture(t, 'darwin', 'unsupported', { onFocus: callback => { focus = callback; } });
       f.result.resolve(readyOffer);
       await f.updates.check('startup');
       const fresh = Promise.withResolvers();
@@ -249,7 +250,8 @@ export function installTests({ nsisFixture, readyFixture, readyOffer, tick, desk
       await closed;
       f.app.emit('window-all-closed');
       await tick();
-      if (project) f.app.emit('second-instance', {}, ['exe', '--open-project', 'p2'], f.home);
+      if (project === 'studio') focus({ projectId: 'p2', activeClients: 0 });
+      else if (project) f.app.emit('second-instance', {}, ['exe', '--open-project', 'p2'], f.home);
       else f.app.emit('activate');
       fresh.resolve(readyOffer);
       await tick();
@@ -292,14 +294,27 @@ export function installTests({ nsisFixture, readyFixture, readyOffer, tick, desk
       f.app.emit('window-all-closed');
       await native.promise;
       assert.ok(f.actions.includes('stop'));
-      if (project) f.app.emit('second-instance', {}, ['exe', '--open-project', 'p3'], f.home);
+      const archive = path.join(f.home, 'demo project.opendESIGN-tv.zip');
+      if (project) {
+        await (await import('node:fs/promises')).writeFile(archive, 'fixture');
+        f.app.emit('open-file', { preventDefault() {} }, archive);
+        f.app.emit('open-url', { preventDefault() {} }, 'opendesign-tv://template?id=demo');
+        f.app.emit('second-instance', {}, ['exe', '--open-project', 'p3'], f.home);
+      }
       else f.app.emit('activate');
       f.native.emit('update-downloaded');
       await tick();
       assert.ok(f.actions.includes('restart'));
       if (project) {
-        const startup = { previousHome: f.home, version: '0.1.1' };
+        const imports = [];
+        const startup = { previousHome: f.home, version: '0.1.1', uploadBundle: async (_, file) => {
+          imports.push(file);
+          return {};
+        } };
         const reopened = await desktopFixture(t, 'darwin', false, 'unsupported', {}, 'system', startup);
+        await tick();
+        assert.deepEqual(imports, [archive]);
+        assert.ok(reopened.navigations.some(url => url.endsWith('/?template=demo')));
         assert.ok(reopened.navigations.some(url => url.endsWith('/projects/p3/canvas')));
       }
     }
@@ -439,4 +454,25 @@ test('location skips count only available updates, never a current or unreachabl
   assert.deepEqual(events.filter(e => e.type === 'install_skipped'), [
     { type: 'install_skipped', target: '0.1.4', reason: 'location', install_location: 'outside' },
   ]);
+});
+
+test('one-shot handoff rejects a replaced archive, unsafe destinations and mismatched versions', async t => {
+  const { save, consume } = await import('../src/updateRelaunch.ts');
+  const { writeFile } = await import('node:fs/promises');
+  const profile = await mkdtemp(path.join(os.tmpdir(), 'relaunch-'));
+  t.after(() => rm(profile, { recursive: true, force: true }));
+  const file = path.join(profile, 'demo project.opendesign-tv.zip');
+  await writeFile(file, 'old');
+  const queue = [];
+  const target = '0.1.4';
+  save(profile, target, [{ file }, { route: '/?template=safe' }, { route: '/?template=x&token=bad' },
+    { route: '/projects/%2e%2e/canvas' }, { route: 'https://invalid.test' }]);
+  await writeFile(file, 'new contents');
+  consume(profile, target, false, queue);
+  consume(profile, target, false, queue);
+  assert.deepEqual(queue, [{ route: '/?template=safe' }]);
+  save(profile, target, [{ file }]);
+  consume(profile, '0.1.3', false, queue);
+  consume(profile, target, false, queue);
+  assert.equal(queue.length, 1);
 });

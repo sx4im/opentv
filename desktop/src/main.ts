@@ -18,7 +18,7 @@ import { parseUiLocale, type UiLocale } from '../../shared/ui-preferences.ts';
 import { isAllowedExternalUrl } from '../../shared/external-urls.ts';
 import { updateReadiness, type UpdateChannel } from './updatePolicy.ts';
 import { prepareInstallUnlessRelaunching, stopThenRelaunch, type PendingRelaunch } from './relaunch.ts';
-import { desktopTargetRoute, parseOpenTargetArgs, type DesktopOpenTarget, consumeRelaunchRoute, saveRelaunchRoute } from './relaunchRoute.ts';
+import { desktopTargetRoute, parseOpenTargetArgs, type DesktopOpenTarget } from './relaunchRoute.ts';
 import { createDesktopUpdates, createShutdown, updateErrorCategory } from './updates.ts';
 import { ownsUpdateProtocol, toastRequest, updateProtocolFor } from './windowsUpdateToast.ts';
 import { createDesktopTracker } from './desktopTracking.ts';
@@ -116,7 +116,8 @@ const inventory = createInventory({
   runtime: resolveRuntimeStatePath(),
 });
 
-let relaunchRoute = consumeRelaunchRoute(profile, app.getVersion());
+let relaunchRoute: string | undefined;
+let relaunch: typeof import('./updateRelaunch.ts') | undefined;
 let pendingOpenTarget: DesktopOpenTarget | null = parseOpenTargetArgs(initialArgs);
 
 const timing = startupTiming();
@@ -150,15 +151,13 @@ const sidecar: DesktopSidecarManager = new DesktopSidecarManager({
   appVersion: app.getVersion(),
   isPackaged: app.isPackaged,
   onFocusStudio: (payload) => {
-    if (shutdown.active) return;
-    const target: DesktopOpenTarget | null =
-      payload.projectId || payload.view
-        ? {
-            ...(payload.projectId ? { projectId: payload.projectId } : {}),
-            ...(payload.canvasId ? { canvasId: payload.canvasId } : {}),
-            ...(payload.view ? { view: payload.view } : {}),
-          }
-        : null;
+    const { projectId, canvasId, view } = payload;
+    const target = projectId || view ? { projectId, canvasId, view } : null;
+    if (shutdown.active) {
+      reopenRequested = true;
+      if (target) enqueue({ route: desktopTargetRoute(target) });
+      return;
+    }
     if (mainWindow && !mainWindow.isDestroyed()) {
       focusMainWindow(mainWindow);
       // If SSE was paused/disconnected (e.g. hidden tab), navigate directly.
@@ -291,8 +290,7 @@ shutdown = createShutdown(
     if (automatic && (reopenRequested || pending.length)) {
       // Native staging has committed. Honor a late Dock or canvas activation
       // by letting Squirrel relaunch the matching version.
-      const last = pending.at(-1);
-      if (last && 'route' in last) saveRelaunchRoute(profile, automatic.target, last.route);
+      if (pending.length) relaunch?.save(profile, automatic.target, pending);
       return automatic.updater.quitAndInstall(true, true);
     }
     app.quit();
@@ -307,14 +305,17 @@ shutdown = createShutdown(
     report(event) {
       if (event.type === 'install_started' && event.mode === 'restart' && mainWindow && !mainWindow.isDestroyed()) {
         const url = mainWindow.webContents.getURL();
-        if (isUiUrl(url, sidecarAppUrl)) saveRelaunchRoute(profile, event.target, new URL(url).pathname);
+        if (isUiUrl(url, sidecarAppUrl)) relaunch?.save(profile, event.target, new URL(url).pathname);
       }
       updateTracking?.report(event);
     },
     flush: () => updateTracking?.flush(),
     staged: () => relaunchAfterStop ? undefined : updates?.staged,
   },
-  async (mode, beforeNative) => updates ? updates.prepareInstall(mode, beforeNative) : { status: 'withdrawn' },
+  async (mode, beforeNative) => {
+    if (updates?.staged) relaunch ??= await import('./updateRelaunch.ts');
+    return updates ? updates.prepareInstall(mode, beforeNative) : { status: 'withdrawn' };
+  },
 );
 
 // open() joins this supervised launch and handles any failure with the window.
@@ -1138,6 +1139,10 @@ void app.whenReady().then(async () => {
   if (platform === 'darwin') autoUpdater.on('error', error => {
     diagnostics.logger.log('updater', 'warn', 'native_error', { category: updateErrorCategory(error) });
   });
+  if (existsSync(path.join(profile, 'relaunch-route.json'))) {
+    relaunch = await import('./updateRelaunch.ts');
+    relaunchRoute = relaunch.consume(profile, app.getVersion(), isolated, pending);
+  }
   updates = createUpdates();
   diagnostics.ready();
   registerIpc();

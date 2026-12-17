@@ -950,6 +950,7 @@ describe('desktop update entry points', () => {
         desktopEnvironment: testApi ? { candidate: { home, velaHome: home, saveSelection: next => actions.push('select ' + next) } } : { testChannel: channel === 'test' },
       },
       '../../server/config-path.ts': { resolveIsolatedDesktopHome: env => resolveIsolatedDesktopHome(env, home) },
+      './import-bundle.ts': { uploadBundle: startup.uploadBundle },
       './updatePolicy.ts': { updateReadiness: async () => readiness.shift() ?? 'idle' },
       './desktopTracking.ts': { createDesktopTracker: (_root, _version, trackerHome) => ({
         profile: startup.onTrackerHome?.(trackerHome),
@@ -964,6 +965,7 @@ describe('desktop update entry points', () => {
           sidecarDir = options.projectsDir;
           sidecarDiagnostics = options.diagnostics;
           this.resolveProxy = options.resolveProxy;
+          startup.onFocus?.(options.onFocusStudio);
         }
         async stop() {
           actions.push('stop');

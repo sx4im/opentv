@@ -1,37 +1,3 @@
-import { readFileSync, writeFileSync, unlinkSync } from 'node:fs';
-import path from 'node:path';
-
-function canvasPath(value: unknown): value is string {
-  if (typeof value !== 'string' || value.length > 2048 || !/^\/projects\/[^/?#\\]+\/canvas(?:\/[^/?#\\]+)?$/.test(value)) return false;
-  return value.split('/').every(part => !/^(?:\.|\.\.)$|[/\\\x00-\x1f]/.test(decodeURIComponent(part)));
-}
-
-// Only the successful update's first launch may consume this local route.
-// Never persist the sidecar origin, query parameters or fragments.
-export function saveRelaunchRoute(profile: string, target: string, pathname: string) {
-  try {
-    if (canvasPath(pathname)) writeFileSync(path.join(profile, 'relaunch-route.json'),
-      JSON.stringify({ target, pathname }), { mode: 0o600, flag: 'wx' });
-  } catch {
-    // fail-open: a read-only profile must not prevent installation.
-    return false;
-  }
-  return true;
-}
-
-export function consumeRelaunchRoute(profile: string, version: string) {
-  const file = path.join(profile, 'relaunch-route.json');
-  try {
-    const data = readFileSync(file, 'utf8');
-    unlinkSync(file);
-    const { target, pathname } = JSON.parse(data);
-    if (target === version && canvasPath(pathname)) return pathname;
-  } catch {
-    // fail-open: missing or malformed local state opens the usual home page.
-    return undefined;
-  }
-}
-
 export interface DesktopOpenTarget {
   projectId?: string;
   canvasId?: string;
