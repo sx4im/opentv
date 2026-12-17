@@ -333,3 +333,11 @@ test('a catch-all HTML shell is not an ASR endpoint', async t => {
     assert.deepEqual([status.whisperReady, status.sensevoiceReady], [false, false]);
   }
 });
+
+test('a catch-all JSON response does not authorize microphone capture on explicit start', async t => {
+  t.after(() => { upstream = undefined; });
+  upstream = () => Response.json({});
+  const response = await voiceCompanionRoutes().request('/status', { method: 'POST' });
+  const status = await response.json() as { whisperReady: boolean; sensevoiceReady: boolean };
+  assert.deepEqual([status.whisperReady, status.sensevoiceReady], [false, false]);
+});
