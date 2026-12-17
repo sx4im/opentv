@@ -118,3 +118,25 @@ test('a denied writer lock never publishes an unowned draft', async t => {
   assert.equal(opens, 0);
   assert.equal(warnings, 1);
 });
+
+test('edits waiting for writer ownership only serialize the newest snapshot', async t => {
+  const vite = await createTestViteModuleLoader(t);
+  const { captureDraft, draftWriter } = await vite.ssrLoadModule('/src/store/canvasDrafts.ts');
+  const ready = Promise.withResolvers<void>();
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {
+    locks: { query: async () => ({}), request: async (_: string, run: () => void) => { await ready.promise; run(); } },
+  } });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'navigator', original);
+    else Reflect.deleteProperty(globalThis, 'navigator');
+  });
+  const serialized: number[] = [];
+  for (let i = 0; i < 30; i++) {
+    const canvas = { ...doc, toJSON() { serialized.push(i); return doc; } };
+    captureDraft(['local', '/films', doc.projectId, doc.id, draftWriter()], { canvas, past: [], future: [] }, () => {});
+  }
+  ready.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(serialized, [29]);
+});

@@ -74,7 +74,15 @@ export function createCanvasSaves() {
   async function canLeave(confirmDiscard: () => boolean | Promise<() => boolean>) {
     if (await flushAll()) return true;
     const confirm = confirmDiscard();
-    if (!(typeof confirm === 'boolean' ? confirm : (await confirm)())) return false;
+    if (typeof confirm === 'boolean') {
+      if (!confirm) return false;
+    } else {
+      const decide = await confirm;
+      // A backoff retry or new edit may have started while loading the dialog.
+      for (const save of pending.values()) if (save.inFlight || !save.failures) return false;
+      if (!pending.size) return true;
+      if (!decide()) return false;
+    }
     for (const save of pending.values()) {
       clearTimeout(save.timer);
       save.retireDraft?.();

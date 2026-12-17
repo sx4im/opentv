@@ -155,7 +155,12 @@ export function removeDraft(key: DraftKey) {
 // Electron can tear down the renderer before a pagehide IDB deletion
 // commits. Remember only opaque write IDs synchronously, never user data.
 const discardedKey = 'discardedCanvasDrafts';
-const writeIds = new Map<string, string>();
+interface PendingDraft {
+  writeId: string;
+  latest?: CanvasDraft;
+  writing: boolean;
+}
+const writes = new Map<string, PendingDraft>();
 export function noteDiscard(id: string, preferences: Preferences = localPreferences()) {
   const ids = (preferences.get(discardedKey) ?? '').split(',').filter(Boolean);
   preferences.set(discardedKey, [...ids, id].slice(-maxDrafts).join(','));
@@ -260,27 +265,48 @@ export function captureDraft(
   // Enqueue allocates fresh key arrays. Keep one marker until the whole
   // pending cycle retires, including a previous durable but superseded write.
   const slot = JSON.stringify(key);
-  const writeId = writeIds.get(slot) ?? crypto.randomUUID();
-  writeIds.set(slot, writeId);
-  const retire = (departing?: boolean) => {
-    if (writeIds.get(slot) === writeId) writeIds.delete(slot);
+  const pending: PendingDraft = writes.get(slot) ?? { writeId: crypto.randomUUID(), writing: false };
+  const { writeId } = pending;
+  writes.set(slot, pending);
+  pending.latest = draft;
+  if (!pending.writing) void drainDraft(key, pending, warn);
+  return (departing?: boolean) => {
+    if (writes.get(slot) !== pending) return;
+    writes.delete(slot);
+    pending.latest = undefined;
     if (departing) {
       try { noteDiscard(writeId); } catch { warn(); }
     }
     void ownWriter().then(() => removeDraft(key)).catch(warn);
   };
+}
+
+// Hold at most the in-flight payload and the latest immutable edit per slot.
+// Start each transaction before accepting the next payload for serialization.
+async function drainDraft(key: DraftKey, pending: PendingDraft, warn: () => void) {
+  pending.writing = true;
   try {
-    const payload = encodeDraft(draft.canvas, draft.past, draft.future, draft.base);
-    if (payload) {
-      void ownWriter().then(() => transaction(store => {
-        store.put({ savedAt: Date.now(), payload, writeId }, key);
-        prune(store, slot => slot[4] === key[4]);
-      })).catch(warn);
-    } else {
-      warn();
+    await ownWriter();
+    while (pending.latest) {
+      const draft = pending.latest;
+      pending.latest = undefined;
+      try {
+        const payload = encodeDraft(draft.canvas, draft.past, draft.future, draft.base);
+        if (!payload) {
+          warn();
+          continue;
+        }
+        await transaction(store => {
+          store.put({ savedAt: Date.now(), payload, writeId: pending.writeId }, key);
+          prune(store, slot => slot[4] === key[4]);
+        });
+      } catch {
+        warn();
+      }
     }
   } catch {
     warn();
+  } finally {
+    pending.writing = false;
   }
-  return retire;
 }

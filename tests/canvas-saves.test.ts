@@ -629,3 +629,27 @@ test('choosing disk for an ambiguous deletion also keeps conflicting prompt edit
   assert.deepEqual(state.getActiveCanvas().nodes, local);
   await canvasSaves.flushAll();
 });
+
+test('an async discard prompt cannot clear a retry that started while loading the prompt', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const saves = createCanvasSaves();
+  const opened = Promise.withResolvers<void>();
+  const prompt = Promise.withResolvers<() => boolean>();
+  const retry = Promise.withResolvers<void>();
+  let attempts = 0;
+  let prompted = false;
+  saves.enqueue('p:a', async () => {
+    if (!attempts++) throw new Error('offline');
+    return retry.promise;
+  });
+  const leaving = saves.canLeave(() => { opened.resolve(); return prompt.promise; });
+  await opened.promise;
+  t.mock.timers.tick(1000);
+  assert.equal(attempts, 2);
+  prompt.resolve(() => { prompted = true; return true; });
+  assert.equal(await leaving, false);
+  assert.equal(prompted, false);
+  assert.ok(saves.hasUnsavedChanges());
+  retry.resolve();
+  assert.equal(await saves.flushAll(), true);
+});
