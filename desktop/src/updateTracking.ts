@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { MacLocation } from './macInstall.ts';
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -31,6 +32,13 @@ export type UpdateEvent =
 // on-disk observations again while that queue is draining.
 const sending = new WeakMap<object, string>();
 
+// A shared SDK queue may remain pending after this specific event reached
+// the collector. Reuse each event's UUID on replay for server deduplication.
+function eventUuid(value?: unknown) {
+  return typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value)
+    ? value : randomUUID();
+}
+
 export function createUpdateTracking(
   appRoot: string, userData: string, version: string,
   tracker = createDesktopTracker(appRoot, version), channel: 'stable' | 'test' = 'stable',
@@ -41,17 +49,17 @@ export function createUpdateTracking(
     /^v?\d{1,9}\.\d{1,9}\.\d{1,9}-test\.\d{1,9}$/.test(value) ? value.replace(/^v/, '') : releaseVersion(value);
   const current = updateVersion(version);
   let checkStart: number | undefined;
-  let install: { target: string; mode: Install['mode']; from: string; startedAt: number; retryStart?: boolean } | undefined;
+  let install: { target: string; mode: Install['mode']; from: string; startedAt: number; startId: string; retryStart?: boolean } | undefined;
   let downloaded: { target: string; at: number } | undefined;
 
-  function capture(event: UpdateEvent, from = current, startedAt = install?.startedAt, observed = current, observedAt = Date.now()) {
+  function capture(event: UpdateEvent, from = current, startedAt = install?.startedAt, observed = current, observedAt = Date.now(), eventUuid?: string) {
     if (event.type === 'check_started') checkStart = performance.now();
     const target = updateVersion('target' in event ? event.target : undefined);
     const common = {
       current_version: observed ?? 'unknown', target_version: target ?? 'unknown',
       platform: process.platform, arch: process.arch, update_source: channel, release_channel: channel,
     };
-    const ctx = { surface: 'desktop' } as const;
+    const ctx = { surface: 'desktop', eventUuid } as const;
     if (event.type === 'prompt_shown' || event.type === 'prompt_choice') {
       const area = 'desktop_update';
       const element = 'prompt';
@@ -116,7 +124,7 @@ export function createUpdateTracking(
     if (event.type === 'install_started') {
       const target = updateVersion(event.target);
       install = target && tracker.isActive()
-        ? { target, mode: event.mode, from: current ?? 'unknown', startedAt: Date.now() } : undefined;
+        ? { target, mode: event.mode, from: current ?? 'unknown', startedAt: Date.now(), startId: randomUUID() } : undefined;
       if (install) save(install);
       else remove();
     }
@@ -128,7 +136,9 @@ export function createUpdateTracking(
       }
       if (install && install.target === updateVersion(event.target) && install.mode === event.mode) remove();
     }
-    capture(event);
+    if (event.type === 'install_started' && install) {
+      capture(event, current, install.startedAt, current, install.startedAt, install.startId);
+    } else capture(event);
     if (event.type === 'install_finished') install = undefined;
   }
 
@@ -169,12 +179,14 @@ export function createUpdateTracking(
     if (tracker.isActive() && target && (mode === 'restart' || mode === 'quit') &&
         (category || (pending.error_category === undefined && observed))) {
       const retryStart = pending.retryStart === true && from !== 'unknown';
-      if (retryStart) capture({ type: 'install_started', mode, target }, from, startedAt, from);
+      const startId = eventUuid(pending.startId);
+      const finishId = eventUuid(pending.finishId);
+      if (retryStart) capture({ type: 'install_started', mode, target }, from, startedAt, from, startedAt, startId);
       const error = category ?? (target !== observed ? 'not_applied' : undefined);
       capture(error
         ? { type: 'install_finished', mode, target, outcome: 'failure', error_category: error }
-        : { type: 'install_finished', mode, target, outcome: 'success' }, from, startedAt, observed, observedAt);
-      backlog.push({ target, mode, from, startedAt, observed, observedAt, retryStart, error_category: error });
+        : { type: 'install_finished', mode, target, outcome: 'success' }, from, startedAt, observed, observedAt, finishId);
+      backlog.push({ target, mode, from, startedAt, observed, observedAt, retryStart, startId, finishId, error_category: error });
     }
   }
 

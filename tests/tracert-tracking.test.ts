@@ -1,4 +1,4 @@
-import './helpers/update-telemetry.ts';
+import { checkUpdateReplay } from './helpers/update-telemetry.ts';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -195,7 +195,7 @@ async function waitForCondition(
   }
   assert.ok(predicate(), `Condition not met within ${timeoutMs}ms`);
 }
-
+checkUpdateReplay(startMockCollector);
 describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
   it('reports one monotonic desktop launch and bounded memory totals, stopping on opt-out and quit', async t => {
     t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
@@ -281,8 +281,8 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     report({ type: 'prompt_shown', target, prompt: 'restart' });
     report({ type: 'prompt_choice', target, prompt: 'restart', choice: 'restart_install' });
     report(install);
-    const { startedAt, ...saved } = JSON.parse(await readFile(marker, 'utf8'));
-    assert.ok(Number.isSafeInteger(startedAt));
+    const { startedAt, startId, ...saved } = JSON.parse(await readFile(marker, 'utf8'));
+    assert.ok(Number.isSafeInteger(startedAt) && /^[0-9a-f-]{36}$/.test(startId));
     assert.deepEqual(saved, { target, mode: 'restart', from: '0.1.0' });
     report({ type: 'install_finished', mode: 'restart', target, outcome: 'failure', error_category: 'signature' });
     assert.equal(existsSync(marker), false);

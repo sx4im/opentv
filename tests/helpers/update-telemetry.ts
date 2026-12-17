@@ -178,3 +178,38 @@ it('persists the first observed outcome before draining and survives a null SDK 
   assert.equal(events[0]?.current_version, '0.1.4');
   await assert.rejects(readFile(receipts), { code: 'ENOENT' });
 });
+
+export function checkUpdateReplay(startCollector: () => Promise<{
+  url: string; events: { id: string; event?: string }[]; close(): Promise<void>;
+}>) {
+  it('reuses SDK event IDs after an acknowledged install shares a pending batch', async t => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'opentv-retry-id-'));
+    const collector = await startCollector();
+    const tracker = new OpenTvTracker({ configDir: dir, endpoint: collector.url, environment: 'test',
+      forceAllowInTests: true, env: {}, flushIntervalMs: 60_000 });
+    t.after(async () => {
+      await tracker.shutdown();
+      await collector.close();
+      await rm(dir, { recursive: true, force: true });
+    });
+    const flush = tracker.flush.bind(tracker);
+    tracker.flush = async () => {
+      await flush();
+      return { status: 'pending', pending: 1, accepted: 1, duplicate: 0, dropped: 0, rejected: 0 };
+    };
+    const launch = (version: string) => createUpdateTracking(dir, dir, version, tracker);
+    const first = launch('0.1.3');
+    first.report({ type: 'install_started', mode: 'restart', target: '0.1.4' });
+    await first.flush();
+    await launch('0.1.4').flush();
+    tracker.flush = flush;
+    await launch('0.1.4').flush();
+    const ids = (type: string) => collector.events.filter(e => e.event === type).map(e => e.id);
+    const starts = ids('desktop_update_install_started');
+    const finishes = ids('desktop_update_install_finished');
+    assert.ok(starts.length > 1 && finishes.length > 1);
+    assert.equal(new Set(starts).size, 1);
+    assert.equal(new Set(finishes).size, 1);
+    assert.notEqual(starts[0], finishes[0]);
+  });
+}
