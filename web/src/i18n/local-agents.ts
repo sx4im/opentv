@@ -2,6 +2,8 @@ import type { LocalAgentProbeState } from '../../../shared/types.ts';
 
 export interface LocalAgentProbeCopy {
   checking: string;
+  cancelled: string;
+  failed: string;
   cancel: string;
   retryCheck: string;
   recheck: string;
@@ -22,6 +24,8 @@ export interface LocalAgentProbeCopy {
 const COPY: Record<'zh-CN' | 'en-US', LocalAgentProbeCopy> = {
   'zh-CN': {
     checking: '检测中…',
+    cancelled: '已取消检测，可随时手动重试。',
+    failed: '检查 Agent 失败',
     cancel: '取消',
     retryCheck: '手动重试',
     recheck: '重新检测',
@@ -52,6 +56,8 @@ const COPY: Record<'zh-CN' | 'en-US', LocalAgentProbeCopy> = {
   },
   'en-US': {
     checking: 'Checking…',
+    cancelled: 'Agent check was cancelled. Retry manually when ready.',
+    failed: 'Failed to inspect Agent',
     cancel: 'Cancel',
     retryCheck: 'Retry check',
     recheck: 'Check again',

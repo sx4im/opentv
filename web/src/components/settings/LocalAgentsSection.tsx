@@ -325,7 +325,7 @@ export function LocalAgentsSection() {
                   setSelectedId(agent.id);
                   setModelQuery('');
                   setAddingModel(false);
-                  if (agent.installed && agent.probeState === 'unchecked') {
+                  if (!discoveryDisabled && agent.installed && agent.probeState === 'unchecked') {
                     void inspectSingle(agent.id, true);
                   }
                 }}
@@ -345,7 +345,7 @@ export function LocalAgentsSection() {
             size="sm"
             className="w-full"
             icon={<RiAddLine size={14} aria-hidden="true" />}
-            onClick={() => setCreating(true)}
+            disabled={discoveryDisabled} onClick={() => setCreating(true)}
           >
             <span>{isZh ? '添加自定义 Agent' : 'Add custom Agent'}</span>
           </Button>
@@ -421,7 +421,7 @@ export function LocalAgentsSection() {
                       type="button"
                       variant="primary"
                       size="sm"
-                      onClick={() => void handleAddCustomAgent()}
+                      disabled={discoveryDisabled} onClick={() => void handleAddCustomAgent()}
                     >
                       {isZh ? '保存 Agent' : 'Save Agent'}
                     </Button>
@@ -513,7 +513,7 @@ export function LocalAgentsSection() {
                         size="sm"
                         data-testid="local-agent-recheck-btn"
                         loading={inspecting}
-                        disabled={inspecting}
+                        disabled={discoveryDisabled || inspecting}
                         icon={inspecting ? undefined : <RiRadarLine size={13} aria-hidden="true" />}
                         onClick={() => void handleInspectActive()}
                       >
@@ -575,7 +575,7 @@ export function LocalAgentsSection() {
                           size="sm"
                           data-testid="local-agent-manual-check-btn"
                           loading={inspecting}
-                          disabled={inspecting}
+                          disabled={discoveryDisabled || inspecting}
                           icon={inspecting ? undefined : <RiCrosshairLine size={13} aria-hidden="true" />}
                           onClick={() => void handleInspectActive()}
                         >
@@ -600,7 +600,7 @@ export function LocalAgentsSection() {
                       size="sm"
                       data-testid="local-agent-inspect-btn"
                       loading={inspecting}
-                      disabled={inspecting || !activeAgent.installed}
+                      disabled={discoveryDisabled || inspecting || !activeAgent.installed}
                       icon={inspecting ? undefined : <RiCrosshairLine size={13} aria-hidden="true" />}
                       onClick={() => void handleInspectActive()}
                     >

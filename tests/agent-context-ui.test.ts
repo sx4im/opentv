@@ -1251,3 +1251,26 @@ test('deleting a custom Agent removes it locally when the discovery endpoint is 
   assert.deepEqual(store.getState().allLocalAgents, [retained]);
   assert.deepEqual(store.getState().localAgents, [retained]);
 });
+
+test('disabled discovery preserves cached probe state and skips selection checks', async t => {
+  const { store, api, ApiError } = await loadUi(t);
+  const agent = { id: 'codex', installed: true, probeState: 'unchecked' };
+  let probes = 0;
+  const notices: unknown[] = [];
+  const started = Promise.withResolvers<void>();
+  const result = Promise.withResolvers<void>();
+  api.inspectAgent = async () => { probes++; started.resolve(); return result.promise; };
+  store.setState({ localAgents: [agent], allLocalAgents: [agent], pushToast: (message: unknown) => notices.push(message) });
+  const pending = store.getState().inspectLocalAgent('codex');
+  await started.promise;
+  store.setState({ runtimeConfig: { ...store.getState().runtimeConfig, killSwitches: { localAgentsAutoDetect: false } } });
+  result.reject(new Error('Temporarily disabled'));
+  assert.equal(await pending, null);
+  assert.equal(await store.getState().inspectLocalAgent('codex'), null);
+  assert.equal(probes, 1);
+  store.setState({ runtimeConfig: { ...store.getState().runtimeConfig, killSwitches: {} } });
+  api.inspectAgent = async () => { throw new ApiError('Temporarily disabled', 503); };
+  assert.equal(await store.getState().inspectLocalAgent('codex'), null);
+  assert.deepEqual(notices, []);
+  assert.deepEqual(store.getState().allLocalAgents, [agent]);
+});

@@ -458,6 +458,9 @@ test('desktop hides direct pricing before page load, renders notices as text, an
   await wake();
   await page.waitForSelector(voiceNav, { hidden: true });
   assert.equal(await page.$eval(rescan, el => (el as HTMLButtonElement).disabled), true);
+  const panel = '[data-testid="settings-agents-panel"]';
+  assert.equal(await page.$eval(panel + ' .otv-sc-list-footer button', el => (el as HTMLButtonElement).disabled), true);
+  assert.equal(await page.$(panel + ' [data-testid="local-agent-inspect-btn"]:enabled'), null);
 });
 
 test('signed kill switches are optional, bounded, sticky on failure and reversible', async t => {
