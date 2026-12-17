@@ -14,7 +14,7 @@ declare global {
     speech: {
       sensevoiceReady: boolean; whisperReady: boolean; streamingAsrReady: boolean;
       status: number; transcribe: number; microphones: number; stopped: number;
-      response: number; speak(): void;
+      response: number; speak(): void; partial(text: string): void; turns: string[];
     };
   }
 }
@@ -171,10 +171,13 @@ async function openLocalMic(t: TestContext, engine: 'stream' | 'local') {
     window.writeOpenSkydivePrefs({ sttEngine: engine });
     document.querySelector<HTMLElement>('.otv-sk-mini-orb')!.click();
     let processAudio: (() => void) | undefined;
+    let partial: (text: string) => void;
     let clock = 1000;
     const speech = window.speech = {
       sensevoiceReady: false, whisperReady: false, streamingAsrReady: false,
       status: 0, transcribe: 0, microphones: 0, stopped: 0, response: 200,
+      partial(text: string) { partial(text); },
+      turns: [] as string[],
       speak() {
         // Cross the VAD gate and the 450 ms interim interval without wall-clock sleeps.
         const now = performance.now;
@@ -195,6 +198,10 @@ async function openLocalMic(t: TestContext, engine: 'stream' | 'local') {
         speech.status++;
         return Response.json({ ...speech, localSttName: speech.whisperReady ? 'Whisper' :
           speech.sensevoiceReady ? 'SenseVoice' : speech.streamingAsrReady ? 'Zipformer' : 'none' });
+      }
+      if (String(input).endsWith('/turn')) {
+        speech.turns.push(JSON.parse(String(init?.body)).transcript);
+        return Response.json({ actions: [], turnComplete: false });
       }
       if (String(input).endsWith('/transcribe')) {
         speech.transcribe++;
@@ -220,7 +227,14 @@ async function openLocalMic(t: TestContext, engine: 'stream' | 'local') {
       WebSocket: class {
         onopen?: () => void;
         onerror?: () => void;
-        constructor() { queueMicrotask(() => speech.streamingAsrReady ? this.onopen?.() : this.onerror?.()); }
+        onmessage?: (event: { data: string }) => void;
+        static OPEN = 1;
+        readyState = 1;
+        send() {}
+        constructor() {
+          partial = text => this.onmessage?.({ data: JSON.stringify({ type: 'partial', text }) });
+          queueMicrotask(() => speech.streamingAsrReady ? this.onopen?.() : this.onerror?.());
+        }
         close() {}
       },
     });
@@ -281,5 +295,32 @@ test('streaming alone can listen and a local-only model still transcribes in str
   await page.evaluate(() => window.speech.speak());
   await page.waitForFunction(() => document.querySelector('.otv-sk-sub')?.textContent === 'hello');
   assert.equal(await page.evaluate(() => window.speech.transcribe), 1);
+  assert.deepEqual(errors, []);
+});
+
+test('a 503 during optional polishing keeps streaming speech and stops polishing', micTest, async t => {
+  const { page, errors } = await openLocalMic(t, 'stream');
+  await page.evaluate(() => Object.assign(window.speech, { streamingAsrReady: true, sensevoiceReady: true, response: 503 }));
+  await page.click('.otv-sk-circle-btn.is-mic');
+  await page.waitForSelector('.otv-sk-pill.is-listening');
+  await page.evaluate(() => { window.speech.speak(); window.speech.partial('hello'); });
+  await page.waitForFunction(() => window.speech.turns.length || window.speech.stopped);
+  assert.deepEqual(await page.evaluate(() => window.speech.turns), ['hello']);
+  await page.evaluate(() => window.speech.partial('hello all'));
+  await page.waitForFunction(() => window.speech.turns.includes('hello all'));
+  assert.deepEqual(await page.evaluate(() => [window.speech.transcribe, window.speech.stopped]), [1, 0]);
+  assert.deepEqual(errors, []);
+});
+
+test('a denied streaming microphone does not direct the user to download models', micTest, async t => {
+  const { page, errors } = await openLocalMic(t, 'stream');
+  await page.evaluate(() => {
+    window.speech.streamingAsrReady = true;
+    navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('Denied', 'NotAllowedError'); };
+  });
+  await page.click('.otv-sk-circle-btn.is-mic');
+  await page.waitForFunction(() => /microphone|speech model/i.test(document.querySelector('.otv-sk-meta')!.textContent));
+  assert.match(await page.$eval('.otv-sk-sub', el => el.textContent), /microphone/i);
+  assert.equal(await page.$('.otv-sk-pill.is-listening'), null);
   assert.deepEqual(errors, []);
 });
