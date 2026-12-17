@@ -1299,3 +1299,15 @@ test('a cold start without discovery keeps the saved CLI model for a new turn on
   await store.getState().sendAgentMessage('p', undefined, { canvasId: 'a', content: 'hello', modelId: 'model' });
   assert.deepEqual(created, ['codex', 'model']);
 });
+
+test('a rejected rescan reports failure before the renderer receives the disabled discovery policy', async t => {
+  const { store, api, ApiError } = await loadUi(t);
+  const cached = [{ id: 'codex' }];
+  store.setState({ allLocalAgents: cached });
+  api.listLocalAgents = async () => { throw new ApiError('Temporarily disabled', 503); };
+  assert.equal(await store.getState().refreshAgents(true), false);
+  assert.equal(store.getState().allLocalAgents, cached);
+  api.listLocalAgents = async () => [];
+  assert.equal(await store.getState().refreshAgents(true), true);
+  assert.deepEqual(store.getState().allLocalAgents, []);
+});

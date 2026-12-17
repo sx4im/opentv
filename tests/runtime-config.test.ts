@@ -748,3 +748,42 @@ test('explicit custom turns keep saved arguments without probing the CLI when di
   assert.deepEqual(messages, ['saved arguments']);
   await assert.rejects(readFile(path.join(home, 'agent-discovery-cache.json')), { code: 'ENOENT' });
 });
+
+test('a signed voice shutdown aborts a live Freefall provider and discards late control commands', async t => {
+  const f = await fixture(t);
+  const home = f.options.home;
+  const env = manageOpenDesignFixture(t, home);
+  env.setEnvironment({ HOME: home, USERPROFILE: home, OPENTV_HOME: home, OPENTV_TELEMETRY: '0' });
+  const studio = await createServer({
+    runtimeConfig: f.store, projectsDir: path.join(home, 'projects'), configPath: path.join(home, 'config.json'),
+    templatesPath: path.join(home, 'templates.json'), enableWatcher: false, writeRuntimeState: false,
+  });
+  env.trackStudio(studio);
+  await studio.listen(0, '127.0.0.1');
+  await f.store.refresh();
+  t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 503 }));
+  const finish = Promise.withResolvers<void>();
+  let signal: AbortSignal | undefined;
+  t.mock.method(studio.providers, 'generateText', async (request: { signal: AbortSignal; onDelta: (s: string) => void }) => {
+    signal = request.signal;
+    await finish.promise;
+    request.onDelta('click 100 100\n');
+    return { content: '' };
+  });
+  const request = () => studio.app.request('/api/voice-companion/freefall-stream', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ transcript: 'fixture', round: 2, jpegBase64: 'test', modelSpec: 'provider:mock:vision' }),
+  });
+  const response = await request();
+  assert.equal(signal?.aborted, false);
+  f.advance(envelope(2, { killSwitches: { openSkydive: false } }));
+  await f.store.refresh();
+  finish.resolve();
+  const text = await response.text();
+  assert.match(text, /"type":"meta"/);
+  assert.doesNotMatch(text, /"type":"cmd"/);
+  assert.equal(signal?.aborted, true);
+  f.advance(envelope(3));
+  await f.store.refresh();
+  assert.match(await (await request()).text(), /"type":"cmd"/);
+});

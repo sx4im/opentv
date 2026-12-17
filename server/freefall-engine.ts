@@ -6,6 +6,7 @@
 // 4. Accessibility/DOM element table formatting (inspired by freefall/elements.py)
 // 5. Code-enforced Guide mode sandbox + Safety Gate risk assessment (inspired by freefall/safety/gate.py)
 
+import { currentJobSignal } from './child-processes.ts';
 import type { ProviderService } from './providers/store.ts';
 import type { ChatMessage } from './providers/atlascloud.ts';
 import {
@@ -947,23 +948,15 @@ export function createFreefallCommandStream(input: FreefallStreamInput): Readabl
   const streamAbort = new AbortController();
   let closed = false;
 
-  const abortFromInput = () => {
-    closed = true;
-    if (!streamAbort.signal.aborted) streamAbort.abort();
-  };
-  if (input.signal) {
-    if (input.signal.aborted) {
-      abortFromInput();
-    } else {
-      input.signal.addEventListener('abort', abortFromInput, { once: true });
-    }
-  }
+  const job = currentJobSignal();
+  const signal = job && input.signal ? AbortSignal.any([job, input.signal]) : job ?? input.signal;
+  let abortFromInput: () => void;
 
   return new ReadableStream<Uint8Array>({
     cancel() {
       closed = true;
       if (!streamAbort.signal.aborted) streamAbort.abort();
-      input.signal?.removeEventListener('abort', abortFromInput);
+      signal?.removeEventListener('abort', abortFromInput);
     },
     async start(controller) {
       const t0 = performance.now();
@@ -978,7 +971,7 @@ export function createFreefallCommandStream(input: FreefallStreamInput): Readabl
         }
       };
       const safeClose = () => {
-        input.signal?.removeEventListener('abort', abortFromInput);
+        signal?.removeEventListener('abort', abortFromInput);
         if (closed) return;
         closed = true;
         try {
@@ -988,10 +981,12 @@ export function createFreefallCommandStream(input: FreefallStreamInput): Readabl
         }
       };
 
-      if (streamAbort.signal.aborted) {
+      abortFromInput = () => {
+        streamAbort.abort();
         safeClose();
-        return;
-      }
+      };
+      if (signal?.aborted) return abortFromInput();
+      signal?.addEventListener('abort', abortFromInput, { once: true });
 
       // 1. Freefall Instant Commands (<1ms, zero model call) on Round 1.
       if (input.round === 1) {

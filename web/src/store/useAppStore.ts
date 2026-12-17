@@ -1019,7 +1019,7 @@ export interface AppState {
   selectOpenDesignWorkspace: (workspaceId: string) => Promise<AccountStatus | null>;
   loginOpenDesign: (opts?: { hookId?: OpenTvHookId; entryId?: string }) => Promise<boolean>;
   logoutOpenDesign: () => Promise<void>;
-  refreshAgents: (refresh?: boolean) => Promise<void>;
+  refreshAgents: (refresh?: boolean) => Promise<boolean>;
   addCustomAgent: (agent: LocalAgentInfo) => Promise<void>;
   deleteCustomAgent: (agentId: string) => Promise<void>;
   refreshMcpConfig: () => Promise<void>;
@@ -4117,9 +4117,8 @@ function createAppStore(
         allLocalAgents: discovered,
         customAgents: discovered.filter(a => a.isCustom),
       });
-    } catch {
-      // ignore
-    }
+      return true;
+    } catch { return false; }
   },
 
   addCustomAgent: async (agent) => {

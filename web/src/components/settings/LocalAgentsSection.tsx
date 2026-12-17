@@ -142,7 +142,7 @@ export function LocalAgentsSection() {
   const handleRefresh = async () => {
     setRefreshing(true);
     try {
-      await refreshAgents(true);
+      if (!await refreshAgents(true)) return;
       if (useAppStore.getState().runtimeConfig.killSwitches?.localAgentsAutoDetect === false) return;
       pushToast(probeCopy.toastRescanned, 'success');
     } finally {

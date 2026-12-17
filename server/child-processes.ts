@@ -9,6 +9,10 @@ export function withJobSignal<T>(signal: AbortSignal, work: () => T) {
   return jobSignals.run(signal, work);
 }
 
+export function currentJobSignal() {
+  return jobSignals.getStore();
+}
+
 // The desktop can still reap independent POSIX groups if the sidecar hangs
 // or exits before its shutdown handler runs.
 function publishGroup(pid: number, active: boolean) {
