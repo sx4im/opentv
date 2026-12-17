@@ -67,6 +67,7 @@ export function createShutdown(
         const flushed = tracking?.flush();
         showInstallError();
         await flushed;
+        if (committed) return quit(null);
       }
       quit();
     };
@@ -82,10 +83,6 @@ export function createShutdown(
           await stop();
           return true;
         }));
-        if (canQuit && !committed && !quitRequested) {
-          state = 'running';
-          return;
-        }
         prepared = result.status === 'ready';
         if (!prepared) {
           if (target && 'error' in result && (restart || result.status !== 'offline')) {
@@ -97,6 +94,10 @@ export function createShutdown(
             showInstallError(result.status);
             return;
           }
+        }
+        if (canQuit && !committed && !quitRequested) {
+          state = 'running';
+          return;
         }
       }
       if (!committed) await stop();
@@ -121,6 +122,7 @@ export function createShutdown(
       }
 
       // Squirrel can report an error after quitAndInstall returns.
+      committed = true;
       restart.on('error', fail);
       // NSIS needs silent mode plus explicit relaunch. Squirrel ignores both arguments.
       if (version) tracking?.beforeRestart?.(version);

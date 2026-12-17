@@ -484,6 +484,26 @@ export function installTests({ nsisFixture, readyFixture, readyOffer, tick, desk
     assert.ok(reopened.navigations.at(-1).endsWith('/projects/new/canvas'));
   });
 
+  test('a rejected manual handoff recovers a queued project on the current version', async t => {
+    const f = await readyFixture(t, 'darwin', 'unsupported');
+    f.app.relaunch = () => f.actions.push('relaunch');
+    f.result.resolve(readyOffer);
+    await f.updates.check('startup');
+    const native = Promise.withResolvers();
+    f.native.checkForUpdates = () => native.resolve();
+    const restarting = f.bridge.updateReadyAction('restart', '0.1.1', 'settings');
+    await native.promise;
+    f.app.emit('second-instance', {}, ['exe', '--open-project', 'requested'], f.home);
+    f.native.emit('update-downloaded');
+    await restarting;
+    await tick();
+    f.updater.emit('error', new Error('installation failed'));
+    await tick();
+    assert.deepEqual(f.actions.slice(-2), ['relaunch', 'quit']);
+    const reopened = await desktopFixture(t, 'darwin', false, 'unsupported', {}, 'system', { previousHome: f.home });
+    assert.ok(reopened.navigations.some(url => url.endsWith('/projects/requested/canvas')));
+  });
+
   test('a project opened during manual restart takes priority over the old canvas', async t => {
     const f = await readyFixture(t, 'darwin', 'unsupported');
     f.event.sender.mainFrame.url = 'http://localhost/projects/old/canvas';
@@ -750,4 +770,14 @@ test('a local stop timeout after a successful Mac check is not an offline feed',
   assert.equal(result.status, 'failed');
   assert.ok(!events.some(e => e.type === 'install_skipped'));
   assert.equal(updater.autoInstallOnAppQuit, false);
+});
+
+test('automatic preflight reports non-network failures before restoring the running state', async () => {
+  const events = [];
+  const shutdown = createShutdown(assert.fail, assert.fail, assert.fail, {
+    staged: () => ({ target: '1.2.3', updater: {} }), report: event => events.push(event), flush: async () => {},
+  }, async () => ({ status: 'failed', error: new Error('signature') }));
+  await shutdown.quit(async () => true);
+  assert.equal(shutdown.active, false);
+  assert.deepEqual(events, [{ type: 'install_finished', target: '1.2.3', mode: 'quit', outcome: 'failure', error_category: 'signature' }]);
 });

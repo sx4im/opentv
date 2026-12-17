@@ -70,7 +70,9 @@ export function afterCommit(profile: string, app: Pick<Electron.App, 'getVersion
   function recover() {
     if (recovering) return;
     recovering = true;
-    if (saved) consume(profile, staged!.target, false, [], true);
+    // An explicit restart can also have left a target-version handoff.
+    // Retire it before saving the pending opens for the still-running version.
+    if (saved || !staged) consume(profile, staged?.target ?? '', false, [], true);
     if (pending.length) save(profile, app.getVersion(), pending);
     try {
       app.relaunch({ args: [] });
