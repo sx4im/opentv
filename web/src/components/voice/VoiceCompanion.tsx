@@ -2675,13 +2675,12 @@ export function VoiceCompanion() {
         // At 580ms silence: execute pre-computed plan in 0ms!
         scheduleCommit(text, STREAM_COMMIT_MS);
       };
-
       ws.onclose = () => {
-        if (micDesiredRef.current) {
-          setEouStatus('流式语音连接已断开，可重新连麦或切至本地 SenseVoice');
-        }
+        if (wsRef.current !== ws) return;
+        stopMic();
+        setLiveTranscript('');
+        setMicNotice(status.sensevoiceReady || status.whisperReady ? 'unreachable' : 'model');
       };
-
       processor.onaudioprocess = (ev) => {
         if (ctx !== audioCtxRef.current || speakingTtsRef.current) return;
         const input = new Float32Array(ev.inputBuffer.getChannelData(0));
@@ -2763,6 +2762,7 @@ export function VoiceCompanion() {
     commitResolvedPlan,
     setMicNotice,
     startWhisperStt,
+    stopMic,
     submitTurn,
     transcribeCurrentBuffer,
     tryExecuteFinishedClauses,
