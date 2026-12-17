@@ -8,6 +8,7 @@ import { confirmCanvasLeave, useAppStore } from '../store/useAppStore';
 declare global {
   interface Window {
     flushCanvasSaves?: typeof canvasSaves.flushAll;
+    discardCanvasDrafts?: typeof canvasSaves.nativePageHide;
   }
 }
 
@@ -32,11 +33,17 @@ export function useCanvasLeaveGuard() {
   useEffect(() => {
     const native = !hosted && getHost().available(nativeCanvasFlush);
     if (!hosted) window.flushCanvasSaves = native ? saves.flushForNativeLeave : saves.flushAll;
-    if (native) window.addEventListener('pagehide', saves.nativePageHide);
+    if (native) {
+      window.discardCanvasDrafts = saves.nativePageHide;
+      window.addEventListener('pagehide', saves.nativePageHide);
+    }
     window.addEventListener('beforeunload', saves.beforeUnload);
     return () => {
       if (!hosted) delete window.flushCanvasSaves;
-      if (native) window.removeEventListener('pagehide', saves.nativePageHide);
+      if (native) {
+        delete window.discardCanvasDrafts;
+        window.removeEventListener('pagehide', saves.nativePageHide);
+      }
       window.removeEventListener('beforeunload', saves.beforeUnload);
     };
   }, [hosted, saves]);

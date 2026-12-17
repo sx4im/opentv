@@ -15,27 +15,28 @@ export function guardCanvasLeave(
   let closing = false;
   let reloading = false;
 
+  async function evaluate(script: string, timeout: number) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        win.webContents.executeJavaScript(script),
+        new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), timeout); }),
+      ]);
+    } catch {
+      // fail-open: a crashed renderer cannot respond. Leave its draft available for recovery.
+      return undefined;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function afterCanvasSave(action: 'close' | 'reload' | 'quit', proceed: () => void | Promise<void | false>) {
     if (checking || closing || shuttingDown() || win.isDestroyed()) return;
     checking = true;
     try {
-      let timer: ReturnType<typeof setTimeout> | undefined;
       // There is nothing to flush before the first load or after a renderer crash.
-      // A live editor still needs this guard even when its service is offline.
-      let saved = !canFlush();
-      let unresponsive = false;
-      try {
-        if (!saved) saved = await Promise.race([
-          win.webContents.executeJavaScript('window.flushCanvasSaves?.() ?? true'),
-          new Promise<never>((_, reject) => {
-            timer = setTimeout(() => reject(new Error('Canvas flush timed out')), 7500);
-          }),
-        ]);
-      } catch {
-        unresponsive = true;
-      } finally {
-        clearTimeout(timer);
-      }
+      const saved = !canFlush() || await evaluate('window.flushCanvasSaves?.() ?? true', 7500);
+      const unresponsive = saved === undefined;
       if (win.isDestroyed()) return;
       if (!saved && canFlush() && (!await confirmDiscard() || win.isDestroyed())) return;
       if (action === 'reload') reloading = true;
@@ -52,7 +53,12 @@ export function guardCanvasLeave(
         closing = reloading = false;
         throw error;
       }
-      if (unresponsive && closing && !win.isDestroyed()) win.destroy();
+      if (unresponsive && closing && !win.isDestroyed()) {
+        // A hung PUT can outlive the deadline in a responsive renderer.
+        // destroy() skips pagehide, so record the approved discard first.
+        await evaluate('window.discardCanvasDrafts?.()', 300);
+        if (!win.isDestroyed()) win.destroy();
+      }
     } finally {
       checking = false;
     }
