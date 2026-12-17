@@ -210,3 +210,41 @@ test('a failed restart retains the signed policy received while revalidating', a
   assert.deepEqual(prompts, [['0.1.6', false]]);
   assert.deepEqual(checks, [true, false, false]);
 });
+
+test('raising the minimum cancels an obsolete transfer and immediately enforces the new floor', async t => {
+  const { updates, updater, prompts } = fixture(t);
+  const download = Promise.withResolvers();
+  let cancelled = false;
+  updater.next = async () => ({ isUpdateAvailable: true, updateInfo: { version: '0.1.5' },
+    cancellationToken: { cancel() { cancelled = true; download.reject(new Error('cancelled')); } },
+    downloadPromise: download.promise });
+  const pending = updates.check('manual');
+  await new Promise(resolve => setImmediate(resolve));
+  updates.applyRuntimeConfig({ minAppVersion: '0.1.6' });
+  assert.equal(cancelled, true);
+  assert.equal(updater.autoInstallOnAppQuit, false);
+  await pending;
+  assert.equal(updates.staged, undefined);
+  assert.deepEqual(prompts, [['0.1.6', false]]);
+});
+
+test('an explicit check joining a cancelled background download runs again as manual', async t => {
+  for (const completed of [true, false]) {
+    const { updates, updater, checks } = fixture(t);
+    const download = Promise.withResolvers();
+    const normal = updater.next;
+    updater.next = async () => {
+      updater.next = normal;
+      return { isUpdateAvailable: true, updateInfo: { version: '0.1.5' },
+        cancellationToken: { cancel() { if (completed) download.resolve(); else download.reject(new Error('cancelled')); } },
+        downloadPromise: download.promise };
+    };
+    const pending = updates.check('scheduled');
+    await new Promise(resolve => setImmediate(resolve));
+    const manual = updates.check('manual');
+    updates.applyRuntimeConfig({ killSwitches: { autoUpdateDownload: false } });
+    await Promise.all([pending, manual]);
+    assert.deepEqual(checks, [true, true]);
+    assert.equal(updates.staged.target, '0.1.5');
+  }
+});

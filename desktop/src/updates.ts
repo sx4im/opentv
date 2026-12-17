@@ -260,7 +260,7 @@ export function createDesktopUpdates({
   let background = true;
   let started = false;
   let policyCheck = false;
-  let transfer: { cancel(): void } | undefined;
+  let recheckTransfer: (() => void) | undefined;
   let backgroundCheck = false;
   const prompted = new Set<string>();
   const enabled = packaged && channel !== 'none';
@@ -290,8 +290,8 @@ export function createDesktopUpdates({
     background = config.killSwitches?.autoUpdateDownload !== false;
     if (!background && backgroundCheck && updater) {
       updater.autoDownload = updater.autoInstallOnAppQuit = false;
-      transfer?.cancel();
     }
+    recheckTransfer?.();
     if (downloaded && belowMinimum(downloaded)) invalidate();
     updateRequirement();
     if (!mandatoryTarget) clearTimeout(retry);
@@ -491,14 +491,22 @@ export function createDesktopUpdates({
         type: 'download_finished', target: version, duration_ms: Math.round(performance.now() - start), differential,
         transferred_bytes: transferred, total_bytes: total,
       } as const);
+      let cancelled = false;
+      const token = result.cancellationToken;
       try {
-        transfer = result.cancellationToken;
-        if (blocked() || (version && belowMinimum(version))) transfer?.cancel();
+        recheckTransfer = () => {
+          if (cancelled || (!blocked() && (!version || !belowMinimum(version)))) return;
+          cancelled = true;
+          updater!.autoInstallOnAppQuit = false;
+          token?.cancel();
+        };
+        recheckTransfer();
         if (!result.downloadPromise) throw new Error('Missing download');
         await result.downloadPromise;
         if (closing) return;
-        if (blocked() || !version || belowMinimum(version)) {
+        if (cancelled || !version || belowMinimum(version)) {
           updater.autoInstallOnAppQuit = false;
+          if (cancelled && manual && backgroundCheck) return 'refresh';
           return mandatoryTarget ? enforce(mandatoryTarget) : undefined;
         }
         downloaded = version;
@@ -508,9 +516,10 @@ export function createDesktopUpdates({
       } catch (error) {
         updater.autoInstallOnAppQuit = false;
         report?.({ ...metrics(), ...failure(error) });
+        if (cancelled && manual && backgroundCheck) return 'refresh';
         return mandatoryTarget ? enforce(mandatoryTarget) : 'download';
       } finally {
-        transfer = undefined;
+        recheckTransfer = undefined;
       }
     }
     if (mandatoryTarget) return enforce(mandatoryTarget);
