@@ -49,7 +49,7 @@ export function createUpdateTracking(
     /^v?\d{1,9}\.\d{1,9}\.\d{1,9}-test\.\d{1,9}$/.test(value) ? value.replace(/^v/, '') : releaseVersion(value);
   const current = updateVersion(version);
   let checkStart: number | undefined;
-  let install: { target: string; mode: Install['mode']; from: string; startedAt: number; startId: string; retryStart?: boolean } | undefined;
+  let install: { target: string; mode: Install['mode']; from: string; startedAt: number; startId: string; finishId: string; retryStart?: boolean } | undefined;
   let downloaded: { target: string; at: number } | undefined;
 
   function capture(event: UpdateEvent, from = current, startedAt = install?.startedAt, observed = current, observedAt = Date.now(), eventUuid?: string) {
@@ -124,7 +124,7 @@ export function createUpdateTracking(
     if (event.type === 'install_started') {
       const target = updateVersion(event.target);
       install = target && tracker.isActive()
-        ? { target, mode: event.mode, from: current ?? 'unknown', startedAt: Date.now(), startId: randomUUID() } : undefined;
+        ? { target, mode: event.mode, from: current ?? 'unknown', startedAt: Date.now(), startId: randomUUID(), finishId: randomUUID() } : undefined;
       if (install) save(install);
       else remove();
     }
@@ -137,9 +137,9 @@ export function createUpdateTracking(
       if (install && install.target === updateVersion(event.target) && install.mode === event.mode) {
         if (event.outcome === 'failure' && tracker.isActive()) {
           const observedAt = Date.now();
-          const finishId = randomUUID();
+          const { finishId } = install;
           backlog.push({ ...install, observed: current, observedAt, finishId, error_category: event.error_category });
-          if (save(backlog.slice(-8), receipts)) remove();
+          persistResults();
           capture(event, current, install.startedAt, current, observedAt, finishId);
           install = undefined;
           return;
@@ -206,7 +206,19 @@ export function createUpdateTracking(
   }
 
   // Keep completed observations separate from the next install attempt.
+  let fallback: string | undefined;
+  function persistResults() {
+    if (save(backlog.slice(-8), receipts)) remove();
+    else if (read(marker)) {
+      // Pin the observed outcome in the original marker when possible. Match
+      // its exact contents on acknowledgement in case a new attempt started.
+      save(backlog.at(-1)!);
+      fallback = JSON.stringify(read(marker));
+    }
+  }
   function clearReceipts() {
+    if (fallback && JSON.stringify(read(marker)) === fallback) remove();
+    fallback = undefined;
     backlog.length = 0;
     remove(receipts);
   }
@@ -214,7 +226,7 @@ export function createUpdateTracking(
   if (backlog.length) {
     // Commit the observed version and time before discarding the original
     // attempt. A crash or a null SDK result must not lose the observation.
-    if (save(backlog.slice(-8), receipts)) remove();
+    persistResults();
     sending.set(tracker, receipts);
     for (const send of submit) send();
     confirming = drain().then(result => {

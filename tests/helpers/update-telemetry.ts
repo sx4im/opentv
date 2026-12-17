@@ -281,3 +281,31 @@ it('replays an unconfirmed restart failure with the original start and finish ID
   assert.deepEqual(events.slice(2), events.slice(0, 2));
   assert.equal(events[3].error_category, 'disk');
 });
+
+it('a blocked receipt file preserves event IDs and only clears the confirmed attempt', async t => {
+  const { mkdir, readFile } = await import('node:fs/promises');
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'opentv-full-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await mkdir(path.join(dir, 'pending-update-results.json.tmp'));
+  const marker = path.join(dir, 'pending-update.json');
+  const tracker = new OpenTvTracker({ spmA: null });
+  const events: Record<string, unknown>[] = [];
+  tracker.isActive = () => true;
+  tracker.capture = (event, props, ctx) => { if (event.endsWith('_finished')) events.push({ id: ctx?.eventUuid, ...props }); };
+  const launch = (version: string) => createUpdateTracking(dir, dir, version, tracker);
+  const attempt = { type: 'install_started', target: '0.1.4', mode: 'quit' } as const;
+  launch('0.1.3').report(attempt);
+  tracker.flush = async () => null;
+  await launch('0.1.4').flush();
+  tracker.flush = async () => ({ accepted: 1, duplicate: 0, dropped: 0, rejected: 0, pending: 0, status: 'confirmed' });
+  await launch('0.1.5').flush();
+  await launch('0.1.6').flush();
+  assert.equal(events.length, 2);
+  assert.deepEqual(events[1], events[0]);
+  await assert.rejects(readFile(marker), { code: 'ENOENT' });
+  launch('0.1.3').report(attempt);
+  const next = launch('0.1.4');
+  next.report({ ...attempt, target: '0.1.5' });
+  await next.flush();
+  assert.equal(JSON.parse(await readFile(marker, 'utf8')).target, '0.1.5');
+});

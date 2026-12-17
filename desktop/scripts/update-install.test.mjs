@@ -733,3 +733,21 @@ test('update handoff restores a valid archive with a Windows drive prefix, space
   consume(profile, '0.1.4', false, queue);
   assert.deepEqual(queue, [activation]);
 });
+
+test('a local stop timeout after a successful Mac check is not an offline feed', async () => {
+  const events = [];
+  const updater = Object.assign(new EventEmitter(), {
+    async checkForUpdates() {
+      return { isUpdateAvailable: true, updateInfo: { version: '1.2.3' }, downloadPromise: Promise.resolve() };
+    },
+  });
+  const updates = createDesktopUpdates({
+    packaged: true, platform: 'darwin', signed: async () => true, load: async () => updater,
+    report: event => events.push(event), showReady() {},
+  });
+  await updates.check('startup');
+  const result = await updates.prepareInstall('quit', async () => { throw new Error('ECONNRESET'); });
+  assert.equal(result.status, 'failed');
+  assert.ok(!events.some(e => e.type === 'install_skipped'));
+  assert.equal(updater.autoInstallOnAppQuit, false);
+});

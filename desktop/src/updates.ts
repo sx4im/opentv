@@ -234,6 +234,7 @@ export function createDesktopUpdates({
     let armed = false;
     let cancelled = false;
     let offline = false;
+    let checked = false;
     let location: MacLocation | undefined;
     let reason: 'withdrawn' | 'location' | 'offline' | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -255,6 +256,7 @@ export function createDesktopUpdates({
         reason = 'offline';
         return { status: 'offline', error: new Error('Update check offline') };
       }
+      checked = true;
       if (!fresh.isUpdateAvailable || fresh.updateInfo.version !== downloaded || payloadIdentity(fresh.updateInfo) !== payloads) {
         reason = 'withdrawn';
         return { status: 'withdrawn' };
@@ -279,7 +281,7 @@ export function createDesktopUpdates({
       armed = true;
       return { status: 'ready' };
     } catch (error) {
-      offline = updateErrorCategory(error) === 'network';
+      offline = !checked && updateErrorCategory(error) === 'network';
       if (offline) reason = 'offline';
       return { status: offline ? 'offline' : 'failed', error };
     } finally {

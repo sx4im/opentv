@@ -280,8 +280,8 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     report({ type: 'prompt_shown', target, prompt: 'restart' });
     report({ type: 'prompt_choice', target, prompt: 'restart', choice: 'restart_install' });
     report(install);
-    const { startedAt, startId, ...saved } = JSON.parse(await readFile(marker, 'utf8'));
-    assert.ok(Number.isSafeInteger(startedAt) && /^[0-9a-f-]{36}$/.test(startId));
+    const { startedAt, startId, finishId, ...saved } = JSON.parse(await readFile(marker, 'utf8'));
+    assert.ok(Number.isSafeInteger(startedAt) && startId !== finishId && [startId, finishId].every(id => /^[0-9a-f-]{36}$/.test(id)));
     assert.deepEqual(saved, { target, mode: 'restart', from: '0.1.0' });
     report({ type: 'install_finished', mode: 'restart', target, outcome: 'failure', error_category: 'signature' });
     assert.equal(existsSync(marker), false);
