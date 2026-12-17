@@ -79,8 +79,8 @@ export function createShutdown(
         // before native verification can stage a ZIP.
         const result = await prepareInstall(mode, canQuit && (async () => {
           if (!await canQuit()) return false;
+          committed = true; // Stopping aborts supervision even if cleanup rejects.
           await stop();
-          committed = true;
           return true;
         }));
         if (canQuit && !committed && !quitRequested) {

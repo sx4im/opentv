@@ -890,10 +890,10 @@ app.on('window-all-closed', () => {
   } else if (updates?.staged && !shutdown.active && !startupFailed) {
     const target = updates.staged.target;
     void updateReadiness(sidecar.origin).then(async state => {
-      if (state !== 'idle' || shutdown.active || mainWindow || pending.length || updates.staged?.target !== target) return;
+      if (state !== 'idle' || shutdown.active || mainWindow || draining || pending.length || updates.staged?.target !== target) return;
       reopenRequested = false;
       await shutdown.quit(async () => await updateReadiness(sidecar.origin) === 'idle' &&
-        !reopenRequested && !mainWindow && !pending.length);
+        !reopenRequested && !mainWindow && !draining && !pending.length);
       if (!shutdown.active && (reopenRequested || pending.length)) void openMainWindow();
     });
   }

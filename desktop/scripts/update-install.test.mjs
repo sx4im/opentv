@@ -211,6 +211,46 @@ export function installTests({ nsisFixture, readyFixture, readyOffer, tick, desk
     }
   });
 
+  test('a running archive import prevents automatic Mac shutdown even after it leaves the queue', async t => {
+    const started = Promise.withResolvers();
+    const finished = Promise.withResolvers();
+    const f = await readyFixture(t, 'darwin', 'unsupported', { uploadBundle: () => {
+      started.resolve();
+      return finished.promise;
+    } });
+    f.result.resolve(readyOffer);
+    await f.updates.check('startup');
+    const file = path.join(f.home, 'in-progress.odtv');
+    await (await import('node:fs/promises')).writeFile(file, 'fixture');
+    f.app.emit('open-file', { preventDefault() {} }, file);
+    await started.promise;
+    const closed = once(f.window, 'closed');
+    f.window.close();
+    await closed;
+    f.app.emit('window-all-closed');
+    await tick();
+    await tick();
+    finished.resolve({});
+    assert.ok(!f.actions.includes('stop') && !f.actions.includes('quit'));
+  });
+
+  test('automatic Mac shutdown does not resume a dead supervisor after stop rejects', async t => {
+    const stopping = Promise.withResolvers();
+    const f = await readyFixture(t, 'darwin', 'unsupported', { stopping });
+    f.result.resolve(readyOffer);
+    await f.updates.check('startup');
+    const closed = once(f.window, 'closed');
+    f.window.close();
+    await closed;
+    f.app.emit('window-all-closed');
+    await tick();
+    assert.ok(f.actions.includes('stop'));
+    stopping.reject(new Error('stop failed'));
+    await tick();
+    assert.ok(f.actions.includes('quit'));
+    assert.ok(!f.reports.some(e => e.type === 'install_started'));
+  });
+
   test('automatic Mac quit leaves the sidecar running when work starts during verification', async t => {
     for (const state of ['busy', 'unavailable']) {
       const f = await readyFixture(t, 'darwin', 'unsupported', { readiness: ['idle', state] });
