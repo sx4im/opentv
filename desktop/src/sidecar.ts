@@ -1,3 +1,4 @@
+import type { RuntimeConfig } from '../../shared/runtime-config.ts';
 import { sidecarArchive } from './diagnostics.ts';
 import type { DesktopLogger } from './logger.ts';
 import { attachSecretBridge, forwardLogs, type DesktopStorage } from './secret-bridge.ts';
@@ -178,6 +179,8 @@ export class DesktopSidecarManager {
   readonly preferredPort: number;
   readonly appVersion?: string;
   readonly isPackaged: boolean;
+  runtimeConfig?: RuntimeConfig;
+  private readonly onRuntimeConfig?: (config: RuntimeConfig) => void;
   private readonly onFocusStudio?: (payload: FocusStudioMessage) => void;
   private readonly cacheDir?: string;
   private readonly onSpawn?: () => void;
@@ -208,6 +211,7 @@ export class DesktopSidecarManager {
     preferredPort?: number;
     appVersion?: string;
     isPackaged?: boolean;
+    onRuntimeConfig?: (config: RuntimeConfig) => void;
     onFocusStudio?: (payload: FocusStudioMessage) => void;
   }) {
     this.cacheDir = options.cacheDir;
@@ -222,6 +226,7 @@ export class DesktopSidecarManager {
     this.appVersion = options.appVersion?.trim() || undefined;
     this.isPackaged = options.isPackaged ?? true;
     this.onFocusStudio = options.onFocusStudio;
+    this.onRuntimeConfig = options.onRuntimeConfig;
     const envPort = Number.parseInt(process.env.OPENTV_PORT || process.env.PORT || '', 10);
     this.preferredPort =
       options.preferredPort ??
@@ -360,6 +365,10 @@ export class DesktopSidecarManager {
     child.stderr?.on('data', chunk => log?.output('sidecar', 'warn', chunk.toString('utf8')));
     child.on('message', (msg: unknown) => {
       if (this.child !== child || this.stopping) return;
+      if (this.packaged && msg && typeof msg === 'object' && 'type' in msg && msg.type === 'opentv:runtime-config' && 'config' in msg) {
+        this.runtimeConfig = msg.config as RuntimeConfig;
+        this.onRuntimeConfig?.(this.runtimeConfig);
+      }
       // Keep the credential bridge and archive replies out of diagnostic events.
       if (msg === 'opentv:consent-changed' || (msg && typeof msg === 'object' && 'type' in msg &&
           (msg.type === 'fault' || msg.type === 'diagnostic'))) this.diagnostics?.message(msg);

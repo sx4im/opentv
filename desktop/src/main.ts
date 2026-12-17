@@ -182,11 +182,12 @@ const diagnostics = startDiagnostics({
   archive: client => sidecar.archive(client),
 });
 const sidecar: DesktopSidecarManager = new DesktopSidecarManager({
-  extraCa,
-  diagnostics: diagnostics.sidecar,
-  storage: safeStorage,
-  cacheDir,
+  extraCa, diagnostics: diagnostics.sidecar, storage: safeStorage, cacheDir,
   onSpawn: () => timing.mark('sidecar_spawn'),
+  onRuntimeConfig(config) {
+    if (config.killSwitches?.openSkydive === false) guideModule?.closePermissionGuideWindow();
+    updates?.applyRuntimeConfig(config);
+  },
   resolveProxy: async url => {
     // Port selection and OS proxy reads can start before Electron's session exists.
     await app.whenReady();
@@ -484,6 +485,7 @@ function checkForUpdates() {
   return check.finally(sendUpdateStatus);
 }
 
+const voiceEnabled = () => sidecar.runtimeConfig?.killSwitches?.openSkydive !== false;
 function registerIpc(): void {
   const fromMain = ({ sender, senderFrame: frame }: Pick<Electron.IpcMainInvokeEvent, 'sender' | 'senderFrame'>) => {
     const win = mainWindow;
@@ -593,13 +595,10 @@ function registerIpc(): void {
 
   // Permission guide IPC is validated and served by the lazily loaded guide module; main-only channels stay restricted.
   const guideAllowed = (event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent, name: string) =>
-    fromMain(event) || !['get-native-permissions', 'capture-window', 'cursor-overlay'].includes(name) && guideModule?.isPermissionGuideSender(event.sender);
+    voiceEnabled() && (fromMain(event) || !['get-native-permissions', 'capture-window', 'cursor-overlay'].includes(name) && guideModule?.isPermissionGuideSender(event.sender));
   const guideHost: PermissionIpcHost = {
-    mainWindow: () => mainWindow,
-    fromMain,
-    preloadPath: path.join(srcDir, 'preload.cjs'),
-    iconPath: resolveDesktopIconPath,
-    focusMain: focusMainWindow,
+    mainWindow: () => mainWindow, fromMain, preloadPath: path.join(srcDir, 'preload.cjs'),
+    iconPath: resolveDesktopIconPath, focusMain: focusMainWindow,
   };
   for (const name of ['get-native-permissions', 'open-permission-guide', 'close-permission-guide', 'relaunch-app', 'capture-window', 'cursor-overlay']) {
     ipcMain.handle('opentv:' + name, (event, ...args) => guideAllowed(event, name) ? loadPermissionGuide().then<unknown>(mod => name !== 'relaunch-app'
@@ -671,7 +670,7 @@ function installMenu(): void {
   const checkItem = {
     label: t.check,
     enabled: app.isPackaged && updateChannel !== 'none',
-    click: () => { void checkForUpdates()?.catch(() => {}); },
+    click: () => { void checkForUpdates()?.catch(() => diagnostics.logger.log('updater', 'warn', 'check_failed')); },
   };
   const template: Array<Record<string, unknown>> = [
     ...(platform === 'darwin'
@@ -796,6 +795,7 @@ async function createMainWindow(preferences: typeof startupPreferences, initial:
   const win = new BrowserWindow(buildWindowOptions(preloadPath));
   timing.mark('window_shown');
   secureWindow(win, () => sidecarAppUrl, session.defaultSession, url => shell.openExternal(url), {
+    enabled: voiceEnabled,
     onPermissionRequest: (permission, callback) =>
       void loadPermissionGuide().then(mod => mod.answerMediaPermission(permission, callback), () => callback(false)),
     onDisplayMediaRequest: (_request, callback) =>
@@ -1146,6 +1146,7 @@ void app.whenReady().then(async () => {
   app.setName('OpenDesign TV');
 
   updates = createUpdates();
+  if (sidecar.runtimeConfig) updates.applyRuntimeConfig(sidecar.runtimeConfig);
   diagnostics.ready();
   registerIpc();
   installMenu();

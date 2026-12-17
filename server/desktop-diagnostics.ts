@@ -6,6 +6,10 @@ function send(message: unknown, done = () => {}) {
   try { process.send(message, done); } catch { done(); }
 }
 
+export function desktopPolicy(config: import('../shared/runtime-config.ts').RuntimeConfig) {
+  send({ type: 'opentv:runtime-config', config });
+}
+
 export function desktopConsentChanged() {
   send('opentv:consent-changed');
 }

@@ -1,3 +1,4 @@
+import type { RuntimeConfig } from '../../shared/runtime-config.ts';
 import type { AppUpdater, Logger } from 'electron-updater';
 import { feedUrl, manualInstaller, requiresUpdate, trustedUpdateUrl, validPayload, type UpdateChannel } from './updatePolicy.ts';
 import { once } from 'node:events';
@@ -253,10 +254,48 @@ export function createDesktopUpdates({
   let total: number | undefined;
   let closing = false;
   let mandatoryTarget: string | undefined;
+  let feedTarget: string | undefined;
+  let minimum: string | undefined;
+  let recommended: string | undefined;
+  let background = true;
+  let started = false;
+  let transfer: { cancel(): void } | undefined;
+  let backgroundCheck = false;
   const prompted = new Set<string>();
   const enabled = packaged && channel !== 'none';
   const installer = manualInstaller(channel, platform, arch);
   let retry: ReturnType<typeof setTimeout> | undefined;
+
+  function belowMinimum(version: string) {
+    return minimum && !requiresUpdate(currentVersion, version, minimum);
+  }
+
+  function updateRequirement() {
+    const target = minimum && (!feedTarget || belowMinimum(feedTarget)) ? minimum : feedTarget;
+    if (mandatoryTarget !== target) {
+      mandatoryTarget = target;
+      changed?.();
+    }
+  }
+
+  function applyRuntimeConfig(config: Pick<RuntimeConfig, 'minAppVersion' | 'recommendedMinVersion' | 'killSwitches'>) {
+    if (!enabled || closing) return;
+    const needed = (value?: string) => value && requiresUpdate(currentVersion, value, value) ? value : undefined;
+    const next = needed(config.minAppVersion);
+    const suggestion = needed(config.recommendedMinVersion);
+    const recheck = (next && next !== minimum) || (suggestion && suggestion !== recommended);
+    minimum = next;
+    recommended = suggestion;
+    background = config.killSwitches?.autoUpdateDownload !== false;
+    if (!background && backgroundCheck && updater) {
+      updater.autoDownload = updater.autoInstallOnAppQuit = false;
+      transfer?.cancel();
+    }
+    if (downloaded && belowMinimum(downloaded)) invalidate();
+    updateRequirement();
+    if (!mandatoryTarget) clearTimeout(retry);
+    if (started && recheck) void check('scheduled');
+  }
 
   function payloadIdentity(info: { files?: { url: string; sha512: string }[] }) {
     return JSON.stringify(info.files?.map(file => [file.url, file.sha512]));
@@ -317,8 +356,9 @@ export function createDesktopUpdates({
 
   async function enforce(target: string) {
     if (!required || closing) return;
+    if (downloaded && !belowMinimum(downloaded)) target = downloaded;
     const choice = await required(target, downloaded === target, installer);
-    if (choice === 'quit' || !choice || closing) return;
+    if (choice === 'quit' || !choice || closing || !mandatoryTarget) return;
     if (choice === 'restart' && updater && downloaded === target) await restartAndInstall(updater, target);
     // End this check before retrying. A cancelled canvas save or an aborted
     // install must leave the updater usable and the requirement in force.
@@ -365,9 +405,13 @@ export function createDesktopUpdates({
     if (!enabled) return 'development';
     const portable = platform === 'win32' && Boolean(env.PORTABLE_EXECUTABLE_FILE || env.PORTABLE_EXECUTABLE_DIR);
     const canInstall = (platform === 'darwin' && await (developerId ??= signed())) || (platform === 'win32' && !portable);
-    if (!canInstall && !portable && !(platform === 'linux' && env.APPIMAGE)) return 'unsupported';
+    if (!canInstall && !portable && !(platform === 'linux' && env.APPIMAGE)) {
+      return mandatoryTarget ? enforce(mandatoryTarget) : 'unsupported';
+    }
 
-    const check = { trigger, metadata_only: !canInstall || Boolean(downloaded) };
+    backgroundCheck = trigger !== 'manual';
+    const blocked = () => backgroundCheck && !background;
+    const check = { trigger, metadata_only: !canInstall || Boolean(downloaded) || blocked() };
     report?.({ type: 'check_started', ...check });
     let result;
     try {
@@ -386,6 +430,7 @@ export function createDesktopUpdates({
         }
       }
       if (closing) return;
+      if (blocked()) check.metadata_only = true;
       // NSIS registers its exit hook during download. Mac remains unarmed.
       updater.autoInstallOnAppQuit = !check.metadata_only && platform === 'win32';
       transferred = total = undefined;
@@ -415,15 +460,18 @@ export function createDesktopUpdates({
     }
     if (result && version) {
       const floor = (result.updateInfo as { minVersion?: unknown }).minVersion;
-      const previous = mandatoryTarget;
-      mandatoryTarget = requiresUpdate(currentVersion, version, floor)
+      feedTarget = requiresUpdate(currentVersion, version, floor)
         ? (result.isUpdateAvailable ? version : String(floor)) : undefined;
-      if (previous !== mandatoryTarget) changed?.();
+      updateRequirement();
     }
     if (downloaded) return mandatoryTarget ? enforce(mandatoryTarget) : manual ? offerRestart(updater, downloaded) : undefined;
     if (mandatoryTarget && !result?.isUpdateAvailable) return enforce(mandatoryTarget);
     if (!result) return 'failed';
     if (!result.isUpdateAvailable) return 'current';
+    if (canInstall && check.metadata_only) {
+      if (manual && backgroundCheck) return 'refresh';
+      return mandatoryTarget ? enforce(mandatoryTarget) : undefined;
+    }
     if (canInstall) {
       const start = performance.now();
       const metrics = () => ({
@@ -431,9 +479,15 @@ export function createDesktopUpdates({
         transferred_bytes: transferred, total_bytes: total,
       } as const);
       try {
+        transfer = result.cancellationToken;
+        if (blocked() || (version && belowMinimum(version))) transfer?.cancel();
         if (!result.downloadPromise) throw new Error('Missing download');
         await result.downloadPromise;
         if (closing) return;
+        if (blocked() || !version || belowMinimum(version)) {
+          updater.autoInstallOnAppQuit = false;
+          return mandatoryTarget ? enforce(mandatoryTarget) : undefined;
+        }
         downloaded = version;
         payloads = payloadIdentity(result.updateInfo);
         report?.({ ...metrics(), outcome: 'success' });
@@ -442,6 +496,8 @@ export function createDesktopUpdates({
         updater.autoInstallOnAppQuit = false;
         report?.({ ...metrics(), ...failure(error) });
         return mandatoryTarget ? enforce(mandatoryTarget) : 'download';
+      } finally {
+        transfer = undefined;
       }
     }
     if (mandatoryTarget) return enforce(mandatoryTarget);
@@ -484,7 +540,7 @@ export function createDesktopUpdates({
       .then(async result => {
         // One metadata-only check can invalidate an older download. The
         // second check runs without a staged package and can fetch the new one.
-        if (result === 'refresh') result = await run(source);
+        if (result === 'refresh') result = await run(manual ? 'manual' : source);
         return result === 'refresh' ? 'failed' as const : result;
       })
       .catch(() => 'failed' as const)
@@ -493,6 +549,7 @@ export function createDesktopUpdates({
       })
       .finally(() => {
         pending = undefined;
+        backgroundCheck = false;
         manual = false;
       });
     return pending;
@@ -500,6 +557,7 @@ export function createDesktopUpdates({
 
   function start(monitor: Pick<typeof import('electron').powerMonitor, 'on' | 'removeListener'>) {
     if (!enabled) return () => {};
+    started = true;
     startup = setTimeout(() => { void check('startup').catch(() => {}); }, 12_000);
     const recheck = () => { void check('scheduled').catch(() => {}); };
     const interval = setInterval(recheck, 4 * 60 * 60 * 1000);
@@ -511,6 +569,7 @@ export function createDesktopUpdates({
     monitor.on('resume', resume);
     return () => {
       clearTimeout(startup);
+      started = false;
       clearInterval(interval);
       clearTimeout(retry);
       clearTimeout(wake);
@@ -519,7 +578,7 @@ export function createDesktopUpdates({
   }
 
   return {
-    check, start, prepareInstall, prepareRelaunch,
+    check, start, prepareInstall, prepareRelaunch, applyRuntimeConfig,
     get mandatory() { return Boolean(mandatoryTarget); },
     get manual() { return manual; },
     get staged() {

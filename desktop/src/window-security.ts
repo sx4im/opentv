@@ -30,6 +30,7 @@ export function guardNavigation(win: BrowserWindow, currentUrl: () => string | u
 }
 
 export interface SecureWindowMediaOptions {
+  enabled?: () => boolean;
   onPermissionRequest?: (
     permission: 'media' | 'display-capture',
     callback: (granted: boolean) => void,
@@ -58,14 +59,14 @@ export function secureWindow(
   mediaOptions?: SecureWindowMediaOptions,
 ) {
   const contents = win.webContents;
-  const allowMedia = Boolean(mediaOptions);
+  const allowMedia = () => !!mediaOptions && mediaOptions.enabled?.() !== false;
   const isMediaPermission = (permission: string): permission is 'media' | 'display-capture' =>
     permission === 'media' || permission === 'display-capture';
   const permitted = (permission: string, details: { mediaType?: string; mediaTypes?: string[] }, request: boolean) =>
     permission === 'clipboard-sanitized-write' ||
     permission === 'fullscreen' ||
-    (allowMedia && permission === 'display-capture') ||
-    (allowMedia && permission === 'media' && isAudioOnly(details, request));
+    (allowMedia() && permission === 'display-capture') ||
+    (allowMedia() && permission === 'media' && isAudioOnly(details, request));
   // Display capture has no sender in its handler; accept only the trusted
   // window's own top-level frame, never a subframe, another window or a frame
   // that cannot be identified.
@@ -84,7 +85,7 @@ export function secureWindow(
       const allowed = sender === contents && permitted(permission, details as { mediaTypes?: string[] }, true) &&
         details.isMainFrame && isUiUrl(details.requestingUrl, currentUrl());
       if (allowed && mediaOptions?.onPermissionRequest && isMediaPermission(permission)) {
-        mediaOptions.onPermissionRequest(permission, callback);
+        mediaOptions.onPermissionRequest(permission, granted => callback(Boolean(granted && allowMedia())));
         return;
       }
       callback(allowed);
@@ -99,12 +100,12 @@ export function secureWindow(
         ) => void;
       };
       sesWithDisplay.setDisplayMediaRequestHandler?.((request, callback) => {
-        if (!isTrustedMainFrame(request?.frame)) {
+        if (!allowMedia() || !isTrustedMainFrame(request?.frame)) {
           callback({});
           return;
         }
         mediaOptions.onDisplayMediaRequest!(request, (streams) => {
-          callback(streams as never);
+          callback((allowMedia() ? streams : {}) as never);
         });
       });
     }

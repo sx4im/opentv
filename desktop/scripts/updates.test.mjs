@@ -1,5 +1,6 @@
 import './recovery.test.mjs';
 import './permissionGuide.test.mjs';
+import { testDesktopPolicy } from './runtime-updates.test.mjs';
 import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
 import { createHash } from 'node:crypto';
@@ -27,7 +28,6 @@ import { createDesktopUpdates, createShutdown, notificationErrorCategory } from 
 import { createUpdateBanner } from '../src/updateBanner.ts';
 import { prepareInstallUnlessRelaunching } from '../src/relaunch.ts';
 import { ownsUpdateProtocol, toastRequest } from '../src/windowsUpdateToast.ts';
-
 const toastId = '4b2fa79e-7624-412d-a5bb-1a62063932e8';
 const toastUri = 'opentv-update://restart/' + toastId;
 // second-instance on NexuWin after a Notification Center click.
@@ -744,6 +744,7 @@ test('later checks replace superseded Mac and NSIS downloads and announce new Ap
 
 // Execute both entry points against the same in-memory Electron channels.
 describe('desktop update entry points', () => {
+  testDesktopPolicy(desktopFixture);
   async function desktopFixture(t, platform, zh, notification, env = {}, locale = 'system', startup = {}) {
     const { readiness = [], responses = [], channel = 'stable', testApi = false } = startup;
     const handlers = new Map();
@@ -755,20 +756,18 @@ describe('desktop update entry points', () => {
     const proxyCalls = [];
     const electronReady = Promise.withResolvers();
     let starts = 0;
-    const navigations = [];
-    const pages = [];
+    const navigations = [], pages = [];
     const errors = [];
     let window;
     let updates;
     let menuCount = 0;
     let activate;
     let toast;
-    let sidecarDir;
-    let sidecarDiagnostics;
+    let sidecarDir, sidecarDiagnostics;
     const ipcRenderer = new EventEmitter();
     const defaultSession = {
       async resolveProxy(url) { proxyCalls.push(url); return 'DIRECT'; },
-      setDevicePermissionHandler() {}, setPermissionRequestHandler() {}, setPermissionCheckHandler() {},
+      setDevicePermissionHandler() {}, setPermissionRequestHandler() {}, setPermissionCheckHandler(fn) { this.check = fn; },
     };
     const sender = Object.assign(new EventEmitter(), {
       session: defaultSession,
@@ -955,6 +954,7 @@ describe('desktop update entry points', () => {
         : { createUpdateTracking: () => ({ report() {}, flush() {} }) },
       './sidecar.ts': { DesktopSidecarManager: class {
         constructor(options) {
+          this.runtimeConfig = startup.config;
           sidecarDir = options.projectsDir;
           sidecarDiagnostics = options.diagnostics;
           this.resolveProxy = options.resolveProxy;

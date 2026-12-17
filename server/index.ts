@@ -8,7 +8,7 @@ import { defaultRuntimeConfig } from '../shared/runtime-config.ts';
 import { guardApiRequests, hasEmptyBody, localRequestPort, mediaType, peerSocket } from './request-guard.ts';
 import { monitorDesktopStalls, watchDesktopParent } from './desktop-watchdog.ts';
 import { rechargeRoutes } from './recharge.ts';
-import { desktopConsentChanged, desktopFailure, desktopFault, desktopRequest, monitorDesktopFaults } from './desktop-diagnostics.ts';
+import { desktopPolicy, desktopConsentChanged, desktopFailure, desktopFault, desktopRequest, monitorDesktopFaults } from './desktop-diagnostics.ts';
 import { STREAMING_ASR_WS_URL, voiceCompanionRoutes } from './voice-companion.ts';
 import { stopLocalModelProcesses } from './local-models.ts';
 import { goPricing } from './go-pricing.ts';
@@ -3864,6 +3864,7 @@ export async function createServer(
       server.listen(targetPort, targetHost);
     });
     runtime?.start(snapshot => {
+      desktopPolicy(snapshot);
       if (snapshot.killSwitches?.localH3Install === false) cancelLocalH3(providers);
       if (snapshot.killSwitches?.openSkydive === false) {
         void stopLocalModelProcesses().catch(() => console.warn('Could not stop local voice models'));
