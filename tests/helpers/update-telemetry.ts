@@ -130,3 +130,31 @@ it('a rejected MCP setup preview preserves the rejection without counting a conn
     throw conflict;
   }, () => true), conflict);
 });
+
+it('pins the first offline observation and retires replay after a confirmed shutdown flush', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'opentv-offline-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  t.mock.timers.enable({ apis: ['Date'], now: 10000 });
+  const events: Record<string, unknown>[] = [];
+  const tracker = new OpenTvTracker({ spmA: null });
+  tracker.isActive = () => true;
+  tracker.capture = (event, props) => events.push({ event, ...props });
+  let offline = true;
+  tracker.flush = async () => ({ accepted: 0, rejected: 0, dropped: 0, duplicate: 0,
+    pending: offline ? 1 : 0, status: offline ? 'pending' : 'confirmed' });
+  const launch = (version: string) => createUpdateTracking(dir, dir, version, tracker);
+  launch('0.1.3').report({ type: 'install_started', target: '0.1.4', mode: 'restart' });
+  t.mock.timers.tick(2000);
+  await launch('0.1.4').flush();
+  t.mock.timers.tick(86400000);
+  const retry = launch('0.1.5');
+  await new Promise(resolve => setImmediate(resolve));
+  const replay = events.at(-1);
+  assert.equal(replay?.current_version, '0.1.4');
+  assert.equal(replay?.duration_ms, 2000);
+  assert.equal(replay?.outcome, 'success');
+  offline = false;
+  await retry.flush();
+  launch('0.1.5');
+  assert.equal(events.length, 3);
+});

@@ -43,7 +43,7 @@
   align-items: center;
   width: auto;
   padding: var(--od-space-4) var(--od-space-8);
-  border-radius: 999px;
+  border-radius: var(--otv-radius-pill);
   color: inherit;
   cursor: pointer;
   box-shadow: none;

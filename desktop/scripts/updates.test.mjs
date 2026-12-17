@@ -944,10 +944,11 @@ describe('desktop update entry points', () => {
       // The real module snapshots the build host's OPENTV_API_ENV on import.
       '../../shared/api-environment.ts': {
         API_ENV: testApi ? 'test' : 'prod',
-        desktopEnvironment: testApi ? { candidate: { home, velaHome: home, saveSelection: next => actions.push('select ' + next) } } : undefined,
+        desktopEnvironment: testApi ? { candidate: { home, velaHome: home, saveSelection: next => actions.push('select ' + next) } } : { testChannel: channel === 'test' },
       },
       './updatePolicy.ts': { updateReadiness: async () => readiness.shift() ?? 'idle' },
-      './desktopTracking.ts': { createDesktopTracker: () => ({
+      './desktopTracking.ts': { createDesktopTracker: (_root, _version, trackerHome) => ({
+        profile: startup.onTrackerHome?.(trackerHome),
         isActive: () => true, flush: async timeout => { actions.push(`flush:${timeout}`); },
         capture: (event, facts) => (event === 'desktop_startup' ? launches : healthEvents).push({ event, ...facts }),
       }) },

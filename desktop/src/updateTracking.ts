@@ -39,11 +39,11 @@ export function createUpdateTracking(
   let install: { target: string; mode: Install['mode']; from: string; startedAt: number; retryStart?: boolean } | undefined;
   let downloaded: { target: string; at: number } | undefined;
 
-  function capture(event: UpdateEvent, from = current, startedAt = install?.startedAt, replay = false) {
+  function capture(event: UpdateEvent, from = current, startedAt = install?.startedAt, observed = current, observedAt = Date.now()) {
     if (event.type === 'check_started') checkStart = performance.now();
     const target = updateVersion('target' in event ? event.target : undefined);
     const common = {
-      current_version: (replay ? from : current) ?? 'unknown', target_version: target ?? 'unknown',
+      current_version: observed ?? 'unknown', target_version: target ?? 'unknown',
       platform: process.platform, arch: process.arch, update_source: channel, release_channel: channel,
     };
     const ctx = { surface: 'desktop' } as const;
@@ -67,7 +67,7 @@ export function createUpdateTracking(
         { duration_ms: Math.max(0, Math.round(performance.now() - checkStart)) }),
       ...(event.type === 'install_finished' && {
         from_version: from ?? 'unknown',
-        ...(startedAt !== undefined && { duration_ms: Math.max(0, Date.now() - startedAt) }),
+        ...(startedAt !== undefined && { duration_ms: Math.max(0, observedAt - startedAt) }),
       }),
       ...('install_location' in event && { install_location: event.install_location }),
       ...(event.type === 'install_skipped' && { reason: event.reason }),
@@ -130,6 +130,7 @@ export function createUpdateTracking(
 
   // Consume the old marker once. Pin the first-launch outcome if the collector
   // is offline so a later manual upgrade cannot turn a failure into a success.
+  let replayPending = false;
   let confirming: Promise<unknown> | undefined;
   try {
     const raw = readFileSync(marker, 'utf8');
@@ -140,18 +141,20 @@ export function createUpdateTracking(
     const from = updateVersion(pending.from) ?? 'unknown';
     const startedAt = Number.isSafeInteger(pending.startedAt) && pending.startedAt > 0 ? pending.startedAt : undefined;
     const category = categories.find(value => value === pending.error_category);
+    const observedAt = Number.isSafeInteger(pending.observedAt) && pending.observedAt > 0 ? pending.observedAt : Date.now();
     const observed = pending.observed === undefined ? current : updateVersion(pending.observed);
     if (tracker.isActive() && target && (mode === 'restart' || mode === 'quit') &&
         (category || (pending.error_category === undefined && observed))) {
       const retryStart = pending.retryStart === true && from !== 'unknown';
-      if (retryStart) capture({ type: 'install_started', mode, target }, from, startedAt, true);
+      if (retryStart) capture({ type: 'install_started', mode, target }, from, startedAt, from);
       const error = category ?? (target !== observed ? 'not_applied' : undefined);
       capture(error
         ? { type: 'install_finished', mode, target, outcome: 'failure', error_category: error }
-        : { type: 'install_finished', mode, target, outcome: 'success' }, from, startedAt);
+        : { type: 'install_finished', mode, target, outcome: 'success' }, from, startedAt, observed, observedAt);
       confirming = drain().then(result => {
         if (!install && result?.status === 'pending' && tracker.isActive()) {
-          save({ target, mode, from, startedAt, observed, retryStart, error_category: error });
+          replayPending = true;
+          save({ target, mode, from, startedAt, observed, observedAt, retryStart, error_category: error });
         }
       });
     }
@@ -160,10 +163,17 @@ export function createUpdateTracking(
   async function flush() {
     await confirming;
     if (!tracker.isActive()) {
-      if (install) remove();
+      if (install || replayPending) remove();
       return;
     }
-    if (!install) return tracker.flush(1000);
+    if (!install) {
+      const result = await tracker.flush(1000);
+      if (!install && replayPending && (result?.status === 'confirmed' || !tracker.isActive())) {
+        remove();
+        replayPending = false;
+      }
+      return result;
+    }
     const result = await drain();
     if (!tracker.isActive()) remove();
     else if (result?.status === 'pending') {

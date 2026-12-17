@@ -123,10 +123,10 @@ const timing = startupTiming();
 const cacheDir = cacheDirectory(profile, app.getVersion());
 const warmProfile = existsSync(path.join(profile, 'Preferences'));
 const isCandidate = Boolean(candidate) || updateChannel !== 'stable';
-const tracker = app.isPackaged ? createDesktopTracker(appRoot, app.getVersion(), candidate?.home) : undefined;
+const isolatedHome = resolveIsolatedDesktopHome(desktopEnvironment);
+const tracker = app.isPackaged ? createDesktopTracker(appRoot, app.getVersion(), isolatedHome) : undefined;
 let startupFailed = false;
 let shutdown: ReturnType<typeof createShutdown>;
-const isolatedHome = resolveIsolatedDesktopHome(desktopEnvironment);
 const diagnostics = startDiagnostics({
   tracker, logs, crashDumps, dist: srcDir, channel: isCandidate ? 'candidate-' + API_ENV : 'stable',
   config: resolveDesktopConfigPath({ candidateHome: isolatedHome, apiEnv: API_ENV, appRoot, env: process.env }),

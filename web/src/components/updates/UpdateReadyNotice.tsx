@@ -30,10 +30,10 @@ export function UpdateReadyNotice({ update }: { update: UpdateReadyState }) {
   }, [version, update.exhausted]);
   if (update.exhausted && !expanded) {
     return (
-      <button type="button" className="otv-login-notice otv-update-notice otv-update-badge" data-testid="update-badge"
+      <Button type="button" size="sm" variant="secondary" className="otv-login-notice otv-update-notice otv-update-badge" data-testid="update-badge"
         aria-label={t.status(version)} title={t.status(version)} onClick={() => setExpanded(true)}>
         <span aria-hidden="true">↑</span> {version}
-      </button>
+      </Button>
     );
   }
   return (

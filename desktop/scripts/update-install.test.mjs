@@ -199,6 +199,13 @@ export function installTests({ nsisFixture, readyFixture, readyOffer, tick, desk
     stop();
   });
 
+  test('a test-channel build with Prod API uses the isolated consent profile', async t => {
+    const homes = [];
+    await readyFixture(t, 'darwin', 'unsupported', { channel: 'test', onTrackerHome: value => homes.push(value) });
+    assert.equal(homes.length, 1);
+    assert.ok(homes[0]?.endsWith(path.join('.opentv', 'desktop-candidate', 'prod')));
+  });
+
   test('packaged test channel reports download facts and offline skips without reporting install start', async t => {
     const f = await readyFixture(t, 'darwin', 'unsupported', { channel: 'test' });
     f.result.resolve(readyOffer);
