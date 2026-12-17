@@ -46,7 +46,7 @@ export function createShutdown(
 ) {
   let state: 'running' | 'stopping' | 'stopped' = 'running';
 
-  async function shutdown(restart?: Updater, version?: string) {
+  async function shutdown(restart?: Updater, version?: string, canQuit?: (prepared: boolean) => Promise<boolean>) {
     if (state !== 'running') return;
     state = 'stopping';
     const mode = restart ? 'restart' : 'quit';
@@ -83,6 +83,12 @@ export function createShutdown(
           }
         }
       }
+      // Native Mac verification may take minutes. An external agent can
+      // start work after the last window closes but before we stop the sidecar.
+      if (canQuit && !await canQuit(prepared)) {
+        state = 'running';
+        return;
+      }
       await stop();
       // A download can finish during shutdown. Use the pinned version, never
       // the metadata from a later scheduled check.
@@ -114,7 +120,7 @@ export function createShutdown(
 
   return {
     get active() { return state !== 'running'; },
-    quit: () => shutdown(),
+    quit: (canQuit?: (prepared: boolean) => Promise<boolean>) => shutdown(undefined, undefined, canQuit),
     beforeQuit(event: { preventDefault(): void }) {
       if (state === 'stopped') return;
       event.preventDefault();
@@ -489,6 +495,10 @@ export function createDesktopUpdates({
 
   return {
     check, start, prepareInstall, prepareRelaunch,
+    cancelQuit() {
+      if (updater) updater.autoInstallOnAppQuit = false;
+      closing = false;
+    },
     get mandatory() { return Boolean(mandatoryTarget); },
     get manual() { return manual; },
     get staged() {

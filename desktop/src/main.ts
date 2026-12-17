@@ -879,7 +879,12 @@ app.on('window-all-closed', () => {
   } else if (updates?.staged && !shutdown.active && !startupFailed) {
     const target = updates.staged.target;
     void updateReadiness(sidecar.origin).then(state => {
-      if (state === 'idle' && !mainWindow && !pending.length && updates.staged?.target === target) void shutdown.quit();
+      if (state !== 'idle' || mainWindow || pending.length || updates.staged?.target !== target) return;
+      void shutdown.quit(async prepared => {
+        if (prepared && await updateReadiness(sidecar.origin) === 'idle' && !mainWindow && !pending.length) return true;
+        updates.cancelQuit();
+        return false;
+      });
     });
   }
 });

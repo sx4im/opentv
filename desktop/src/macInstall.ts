@@ -2,7 +2,7 @@ import { once } from 'node:events';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { access, constants } from 'node:fs/promises';
-import path from 'node:path';
+import path from 'node:path/posix';
 
 export type MacLocation = 'applications' | 'volume' | 'translocated' | 'outside' | 'read_only';
 

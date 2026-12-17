@@ -211,6 +211,27 @@ export function installTests({ nsisFixture, readyFixture, readyOffer, tick, desk
     }
   });
 
+  test('automatic Mac quit leaves the sidecar running when work starts during verification', async t => {
+    for (const state of ['busy', 'unavailable']) {
+      const f = await readyFixture(t, 'darwin', 'unsupported', { readiness: ['idle', state] });
+      f.result.resolve(readyOffer);
+      await f.updates.check('startup');
+      const closed = once(f.window, 'closed');
+      f.window.close();
+      await closed;
+      f.app.emit('window-all-closed');
+      await tick();
+      await tick();
+      assert.ok(!f.actions.includes('stop') && !f.actions.includes('quit'), state);
+      assert.equal(f.updates.staged.updater.autoInstallOnAppQuit, false);
+      assert.ok(!f.reports.some(e => e.type === 'install_started'));
+      f.app.emit('window-all-closed');
+      await tick();
+      await tick();
+      assert.ok(f.actions.includes('quit'));
+    }
+  });
+
   test('update restart restores only the saved canvas path once and respects explicit CLI targets', async t => {
     for (const explicit of [false, true]) {
       const f = await readyFixture(t, 'darwin', 'unsupported');
