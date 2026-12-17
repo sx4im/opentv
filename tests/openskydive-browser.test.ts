@@ -227,6 +227,7 @@ async function openLocalMic(t: TestContext, engine: 'stream' | 'local') {
         async close() { processAudio = undefined; }
       },
       WebSocket: class {
+        onclose?: () => void;
         onopen?: () => void;
         onerror?: () => void;
         onmessage?: (event: { data: string }) => void;
@@ -234,7 +235,7 @@ async function openLocalMic(t: TestContext, engine: 'stream' | 'local') {
         readyState = 1;
         send() {}
         constructor() {
-          window.speech.disconnect = () => { this.readyState = 3; };
+          window.speech.disconnect = () => { this.readyState = 3; this.onclose?.(); };
           partial = text => this.onmessage?.({ data: JSON.stringify({ type: 'partial', text }) });
           if (window.speech.pendingHandshake) return;
           queueMicrotask(() => (window.speech.socketAvailable ?? speech.streamingAsrReady) ? this.onopen?.() : this.onerror?.());
@@ -396,5 +397,18 @@ test('a pending ASR handshake is closed as soon as startup is cancelled', micTes
   await page.waitForFunction(() => !!window.speech.disconnect);
   await page.click('.otv-sk-circle-btn.is-stop');
   assert.equal(await page.evaluate(() => window.speech.socketClosed), true);
+  assert.deepEqual(errors, []);
+});
+
+test('loss of the only active streaming recognizer releases capture', micTest, async t => {
+  const { page, errors } = await openLocalMic(t, 'stream');
+  await page.evaluate(() => { window.speech.streamingAsrReady = true; });
+  await page.click('.otv-sk-circle-btn.is-mic');
+  await page.waitForSelector('.otv-sk-pill.is-listening');
+  await page.evaluate(() => window.speech.disconnect?.());
+  assert.equal(await page.evaluate(() => window.speech.stopped), 1);
+  await page.waitForSelector('.otv-sk-meta[role="status"]');
+  assert.match(await page.$eval('.otv-sk-meta', el => el.textContent), /speech model/i);
+  assert.equal(await page.$('.otv-sk-pill.is-listening'), null);
   assert.deepEqual(errors, []);
 });

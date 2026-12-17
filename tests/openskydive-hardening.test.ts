@@ -302,7 +302,7 @@ test('an unrelated landing page does not provide local speech recognition', asyn
   assert.equal(status.localSttName, 'none');
 });
 
-test('an explicit start detects POST-only speech without sending audio or probing on drawer refresh', async t => {
+test('an explicit start detects POST-only speech using only synthetic silence and skips probing on drawer refresh', async t => {
   t.after(() => { upstream = undefined; });
   const posts: [string, FormDataEntryValue][][] = [];
   upstream = (url, init) => {
@@ -318,7 +318,15 @@ test('an explicit start detects POST-only speech without sending audio or probin
   const check = await routes.request('/status', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
   assert.equal(check.status, 200);
   assert.equal((await check.json() as { whisperReady: boolean }).whisperReady, true);
-  assert.deepEqual(posts, [[['model', 'whisper-1']]]);
+  assert.equal(posts.length, 1);
+  assert.deepEqual(posts[0].map(([key]) => key), ['model', 'file']);
+  assert.equal(posts[0][0][1], 'whisper-1');
+  const audio = posts[0][1][1];
+  assert.ok(audio instanceof File);
+  assert.equal(audio.type, 'audio/wav');
+  const wav = Buffer.from(await audio.arrayBuffer());
+  assert.equal(wav.toString('ascii', 0, 4), 'RIFF');
+  assert.ok(wav.length > 44 && wav.subarray(44).every(sample => sample === 0));
   const result = await routes.request('/transcribe', {
     method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: new Uint8Array(128),
   });
@@ -349,7 +357,7 @@ test('explicit speech checks use POST availability even behind a 405 or HTML lan
     if (url.port === '8081') return init?.method === 'POST'
       ? new Response(null, { status: 503 }) : new Response(null, { status: 405, headers: { Allow: 'POST' } });
     if (url.port === '8080') return init?.method === 'POST'
-      ? Response.json({ error: 'missing file' }, { status: 400 })
+      ? Response.json({ text: '' })
       : new Response('<html>Welcome</html>', { headers: { 'Content-Type': 'text/html' } });
     return undefined;
   };
@@ -358,7 +366,7 @@ test('explicit speech checks use POST availability even behind a 405 or HTML lan
   assert.deepEqual([status.sensevoiceReady, status.whisperReady], [false, true]);
 });
 
-test('generic validation errors do not identify a recognizer but an audio field error does', async t => {
+test('neither generic nor missing audio validation errors establish that weights are loaded', async t => {
   t.after(() => { upstream = undefined; });
   const routes = voiceCompanionRoutes();
   for (const code of [400, 415, 422]) {
@@ -368,11 +376,11 @@ test('generic validation errors do not identify a recognizer but an audio field 
     const status = await (await routes.request('/status', { method: 'POST' })).json() as {
       sensevoiceReady: boolean; whisperReady: boolean;
     };
-    assert.deepEqual([status.sensevoiceReady, status.whisperReady], [true, false]);
+    assert.deepEqual([status.sensevoiceReady, status.whisperReady], [false, false]);
   }
 });
 
-test('speech startup supports media-type validation and plain text missing-file responses', async t => {
+test('plain text missing-file responses cannot authorize capture', async t => {
   t.after(() => { upstream = undefined; });
   upstream = (url, init) => {
     if (url.port === '8081' && new Headers(init?.headers).get('content-type') === 'audio/wav') {
@@ -386,7 +394,7 @@ test('speech startup supports media-type validation and plain text missing-file 
   const status = await (await voiceCompanionRoutes().request('/status', { method: 'POST' })).json() as {
     sensevoiceReady: boolean; whisperReady: boolean;
   };
-  assert.deepEqual([status.sensevoiceReady, status.whisperReady], [true, true]);
+  assert.deepEqual([status.sensevoiceReady, status.whisperReady], [false, false]);
 });
 
 test('missing model files never count as missing request audio', async t => {
@@ -414,4 +422,27 @@ test('SenseVoice checks send a valid silent WAV even if the server rejects empty
   };
   const status = await (await voiceCompanionRoutes().request('/status', { method: 'POST' })).json() as { sensevoiceReady: boolean };
   assert.equal(status.sensevoiceReady, true);
+});
+
+test('Whisper can validate required inputs before discovering absent model weights', async t => {
+  t.after(() => { upstream = undefined; });
+  upstream = (url, init) => {
+    if (url.port !== '8080') return undefined;
+    return init?.body instanceof FormData && init.body.has('file')
+      ? Response.json({ error: 'No model loaded' }, { status: 503 })
+      : Response.json({ detail: [{ type: 'missing', loc: ['body', 'file'] }] }, { status: 422 });
+  };
+  const response = await voiceCompanionRoutes().request('/status', { method: 'POST' });
+  assert.equal((await response.json() as { whisperReady: boolean }).whisperReady, false);
+});
+
+test('startup allows a valid cold inference longer than the health check budget', async () => {
+  const { probeVoiceService } = await import('../server/voice-readiness.ts');
+  const slow: typeof fetch = async (_input, init) => {
+    await delay(950, undefined, { signal: init?.signal ?? undefined });
+    return Response.json({ text: '' });
+  };
+  const results = await Promise.all(['sensevoice', 'whisper'].map(kind =>
+    probeVoiceService('http://localhost', kind as 'sensevoice' | 'whisper', slow, true)));
+  assert.deepEqual(results, [true, true]);
 });
