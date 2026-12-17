@@ -102,3 +102,11 @@ export function cancelAgentInspect(
     active.controller.abort();
   }
 }
+
+export async function deleteCustomAgent(store: StoreApi<AppState>, agentId: string) {
+  await api.deleteCustomAgent(agentId);
+  // The discovery endpoint may be disabled while deletion remains available.
+  const keep = (agent: LocalAgentInfo) => !agent.isCustom || agent.id !== agentId;
+  store.setState(s => ({ allLocalAgents: s.allLocalAgents.filter(keep), customAgents: s.customAgents.filter(keep) }));
+  if (store.getState().runtimeConfig.killSwitches?.localAgentsAutoDetect !== false) await store.getState().refreshAgents(true);
+}
