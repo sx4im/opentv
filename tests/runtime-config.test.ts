@@ -528,6 +528,7 @@ test('sidecar blocks disabled module entry points live but preserves cleanup and
     () => studio.app.request('/api/voice-companion/status'), () => post('voice-companion/system-action'),
     () => studio.app.request('/api/agents'), () => studio.app.request('/api/agents?refresh=true'),
     () => post('agents/nonexistent/inspect'), h3, () => post('local-h3/connect'),
+    () => post('local-h3/start', '{"engine":"h3-ncnn","port":-1}'), () => post('local-h3/connect', '{"engine":"h3-ncnn"}'),
   ]) {
     const result = await request();
     assert.equal(result.status, 503);

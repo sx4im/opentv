@@ -1002,7 +1002,7 @@ describe('desktop update entry points', () => {
           setImmediate: entry === 'observability' ? callback => rethrows.push(callback) : setImmediate,
           ...entry === 'permissionGuide' && { setInterval, clearInterval, clearTimeout },
         });
-        mocks['./' + entry + '.ts'] = module.exports;
+        mocks['./' + entry + '.ts'] ??= module.exports;
       } catch (error) {
         if (error !== exited) throw error;
         await new Promise(resolve => setImmediate(resolve));
