@@ -253,6 +253,7 @@ export function createDesktopUpdates({
   let transferred: number | undefined;
   let total: number | undefined;
   let closing = false;
+  let nativeHandoff = false;
   let mandatoryTarget: string | undefined;
   let feedTarget: string | undefined;
   let minimum: string | undefined;
@@ -292,7 +293,7 @@ export function createDesktopUpdates({
       updater.autoDownload = updater.autoInstallOnAppQuit = false;
     }
     recheckTransfer?.();
-    if (downloaded && belowMinimum(downloaded)) invalidate();
+    if (!nativeHandoff && downloaded && belowMinimum(downloaded)) invalidate();
     updateRequirement();
     if (!mandatoryTarget) clearTimeout(retry);
     if (started && recheck) policyCheck = true;
@@ -341,8 +342,11 @@ export function createDesktopUpdates({
       if (!fresh.isUpdateAvailable || fresh.updateInfo.version !== downloaded || payloadIdentity(fresh.updateInfo) !== payloads) {
         return { status: 'withdrawn' };
       }
-      if (platform === 'darwin' && !await verifyMacUpdate(nativeMacUpdater)) return { status: 'withdrawn' };
-      if (!downloaded) return { status: 'withdrawn' };
+      if (platform === 'darwin') {
+        // Once Squirrel takes ownership, a later policy applies on next launch.
+        nativeHandoff = true;
+        if (!await verifyMacUpdate(nativeMacUpdater)) return { status: 'withdrawn' };
+      }
       ready.autoInstallOnAppQuit = true;
       armed = true;
       return { status: 'ready' };
@@ -351,6 +355,7 @@ export function createDesktopUpdates({
     } finally {
       clearTimeout(timer);
       if (!armed) {
+        nativeHandoff = false;
         if (mode === 'restart') closing = false;
         if (downloaded) invalidate();
         resumePolicyCheck();

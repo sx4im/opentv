@@ -554,11 +554,16 @@ test('startup waits for the initial signed switches before touching detected MCP
   env.trackStudio(studio);
   await studio.listen(0, '127.0.0.1');
   const discovery = studio.app.request('/api/agents');
-  await new Promise(resolve => setImmediate(resolve));
+  let delivered = false;
+  const config = studio.app.request('/api/mcp/config').then(result => { delivered = true; return result; });
+  // Offline policy refreshes can outlast the two-second host integration budget.
+  await new Promise(resolve => setTimeout(resolve, 2600));
+  const premature = delivered;
   response.resolve(Response.json(envelope(1, { killSwitches: { localAgentsAutoDetect: false } })));
   assert.equal((await discovery).status, 503);
   await runtimeConfig.refresh();
-  const status = await studio.app.request('/api/mcp/config');
+  const status = await config;
+  assert.equal(premature, false);
   assert.deepEqual((await status.json()).newHosts, []);
   assert.equal(await readFile(hostFile, 'utf8'), existing);
 });

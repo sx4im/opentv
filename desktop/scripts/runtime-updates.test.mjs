@@ -248,3 +248,26 @@ test('an explicit check joining a cancelled background download runs again as ma
     assert.equal(updates.staged.target, '0.1.5');
   }
 });
+
+test('a policy change cannot retract a Mac update already handed to Squirrel', async () => {
+  const handoff = Promise.withResolvers();
+  const native = Object.assign(new EventEmitter(), { checkForUpdates() { handoff.resolve(); } });
+  const updater = Object.assign(new EventEmitter(), {
+    async checkForUpdates() {
+      return { isUpdateAvailable: true, updateInfo: { version: '0.1.5' },
+        downloadPromise: this.autoDownload ? Promise.resolve() : null };
+    },
+  });
+  const updates = createDesktopUpdates({
+    packaged: true, platform: 'darwin', currentVersion: '0.1.3', signed: async () => true,
+    nativeMacUpdater: native, load: async () => updater, showReady() {},
+  });
+  await updates.check('startup');
+  const preparing = updates.prepareInstall();
+  await handoff.promise;
+  updates.applyRuntimeConfig({ minAppVersion: '0.1.6' });
+  native.emit('update-downloaded');
+  assert.equal((await preparing).status, 'ready');
+  assert.equal(updates.staged.target, '0.1.5');
+  assert.equal(updates.mandatory, true);
+});

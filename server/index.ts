@@ -3480,6 +3480,7 @@ export async function createServer(
   });
 
   api.get('/mcp/config', async (c) => {
+    if (shouldWriteRuntimeState) await initialPolicy;
     await waitForStartupMcpReady();
     const origin = resolveRequestOrigin(c.req.raw, currentBaseUrl);
     const { listMcpResourceCatalogAsync } = await import('./mcp/tools.ts');
