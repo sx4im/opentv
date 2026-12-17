@@ -36,6 +36,8 @@ export function canvasPersistence({
     warned = true;
     void import('../i18n').then(({ getTranslations }) => {
       if (!signal.aborted) get().pushToast(getTranslations(get().locale).canvasDraft.unavailable, 'error');
+    }).catch(() => {
+      if (!signal.aborted) console.warn('Canvas draft warning unavailable');
     });
   }
 
