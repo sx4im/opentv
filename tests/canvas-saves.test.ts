@@ -489,3 +489,52 @@ test('a retry that finds its own commit on disk preserves earlier undo entries',
   assert.deepEqual(state.getActiveCanvas().nodes, []);
   await canvasSaves.flushAll();
 });
+
+test('extended offline editing cannot evict the lost ACK for an undone deletion', async t => {
+  const { useAppStore, api, canvasSaves, ApiError } = await loadCanvasStore(t);
+  const a = { id: 'restored', type: 'text', data: {}, position: { x: 0, y: 0 } };
+  const base = { projectId: 'p', id: 'a', name: 'Scene', revision: 'one', nodes: [a], edges: [] };
+  useAppStore.setState({ activeProjectId: 'p', activeCanvasId: 'a', canvases: { 'p:a': base } });
+  const state = useAppStore.getState();
+  let disk: CanvasDocument | undefined;
+  let offline = true;
+  api.getCanvas = async () => {
+    if (offline) throw new TypeError('offline');
+    return disk;
+  };
+  api.saveCanvas = async (_: string, doc: CanvasDocument) => {
+    if (!disk) disk = { ...doc, revision: 'two' };
+    if (offline) throw new TypeError('offline');
+    if (doc.revision !== disk.revision) throw new ApiError('conflict', 409);
+    return disk = { ...doc, revision: 'three' };
+  };
+  state.setNodes([], true, true);
+  assert.equal(await canvasSaves.flushAll(), false);
+  state.undo();
+  for (let index = 0; index < 8; index++) {
+    state.setNodes([a, { ...a, id: 'edit-' + index }], true, true);
+    assert.equal(await canvasSaves.flushAll(), false);
+  }
+  offline = false;
+  assert.equal(await canvasSaves.flushAll(), true);
+  assert.deepEqual(disk!.nodes.map(node => node.id), ['restored', 'edit-7']);
+});
+
+test('a failed account bootstrap warns once without blocking a standalone save', async t => {
+  const { useAppStore, api } = await loadCanvasStore(t);
+  const doc = { projectId: 'p', id: 'a', name: 'Scene', revision: 'one', nodes: [], edges: [] };
+  const warnings: string[] = [];
+  useAppStore.setState({
+    activeProjectId: 'p', activeCanvasId: 'a', canvases: { 'p:a': doc },
+    bootstrapped: true, accountStatus: null, projects: [{ id: 'p', rootDir: '/films' }],
+    locale: 'en-US', pushToast: (message: string) => warnings.push(message),
+  });
+  let saves = 0;
+  api.saveCanvas = async (_: string, canvas: CanvasDocument) => { saves++; return canvas; };
+  await useAppStore.getState().saveActiveCanvas(true);
+  await useAppStore.getState().saveActiveCanvas(true);
+  for (let i = 0; i < 100 && !warnings.length; i++) await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(saves, 2);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /Local recovery is unavailable/);
+});

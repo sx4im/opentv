@@ -94,6 +94,7 @@ export function canvasPersistence({
       if (signal.aborted || !doc || deletingCanvases.has(key)) return;
       const scope = !mounted && !hosted && draftScope(get().accountStatus);
       const root = scope && get().projects.find(project => project.id === activeProjectId)?.rootDir;
+      if (!mounted && !hosted && !root && get().bootstrapped) warnDraft();
       const retireDraft = scope && root && doc.projectId === activeProjectId && doc.id === activeCanvasId
         ? persist(doc, [scope, root, activeProjectId, activeCanvasId, clientSaveId])
         : undefined;
@@ -115,27 +116,23 @@ export function canvasPersistence({
             // may hide a commit, even after several earlier offline writes.
             if (error instanceof ApiError && error.status < 500) {
               if (!attempts.length) unacknowledged.delete(key);
-            } else if (attempts.at(-1) !== sent) {
+            } else if (sent.revision && attempts.at(-1) !== sent) {
               attempts.push(sent);
-              if (attempts.length > 5) attempts.shift();
             }
             throw error;
           }
         }
-        let saved: CanvasDocument;
+        // Read disk before another PUT would evict evidence of a lost ACK.
+        // While offline the latest draft keeps changing, but this list stays bounded.
+        let saved: CanvasDocument | undefined;
         try {
-          saved = await put();
+          if ((unacknowledged.get(key)?.length ?? 0) < 5) saved = await put();
         } catch (error) {
           if (!(error instanceof ApiError) || error.status !== 409 || !sent.revision) throw error;
+        }
+        if (!saved) {
           const { rebaseConflict } = await import('./reconcileCanvas');
-          const { current, merged } = await rebaseConflict({
-            get, set, key, unacknowledged, rebase,
-            read: () => api.getCanvas(activeProjectId, activeCanvasId, AbortSignal.timeout(6000)),
-          });
-          // A newer queued write owns the merged snapshot. Otherwise retry once
-          // immediately, leaving further conflicts to the bounded backoff.
-          if (current !== sent) throw error;
-          queued = sent = merged;
+          queued = sent = await rebaseConflict({ get, set, key, unacknowledged, rebase }, sent, api.getCanvas);
           saved = await put();
         }
         if (get().canvases[key] === sent) {

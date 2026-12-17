@@ -81,11 +81,19 @@ export function rebasePending(
   set(state => ({ canvases: { ...state.canvases, [key]: next } }));
 }
 
-export async function rebaseConflict({
-  get, set, key, unacknowledged, rebase, read,
-}: RebaseContext & { read: () => Promise<CanvasDocument> }) {
-  const latest = await read();
+export async function rebaseConflict(
+  context: RebaseContext, sent: CanvasDocument,
+  read: (projectId: string, id: string, signal: AbortSignal) => Promise<CanvasDocument>,
+) {
+  const { get, set, key, unacknowledged, rebase } = context;
+  const latest = await read(sent.projectId, sent.id, AbortSignal.timeout(6000));
   const current = get().canvases[key];
+  // A newer queued write owns any edits made while reading the conflict.
+  if (current !== sent) throw new Error('Canvas changed during conflict resolution');
+  if (latest.revision === current.revision) {
+    unacknowledged.delete(key);
+    return current;
+  }
   // A lost response may be followed by independent job output. Use the
   // attempted write only where its individual effects are visible on disk.
   const prior = unacknowledged.get(key)?.filter(doc => doc.revision === current.revision) ?? [];
@@ -95,8 +103,8 @@ export async function rebaseConflict({
   const committed = prior.find(doc => doc.name === name && equal(doc.viewport, viewport) &&
     equal(doc.consistencyLock, consistencyLock) && equal(doc.nodes, nodes) && equal(doc.edges, edges));
   if (committed) {
-    rebasePending({ get, set, key, unacknowledged, rebase }, latest, committed);
-    return { current, merged: get().canvases[key] };
+    rebasePending(context, latest, committed);
+    return get().canvases[key];
   }
   const merged = reconcileCanvas(current, latest, undefined, ...prior);
   unacknowledged.delete(key);
@@ -107,5 +115,5 @@ export async function rebaseConflict({
     ...(state.getActiveCanvas() === current && { canUndo: true, canRedo: false }),
   }));
   rebase(current, merged);
-  return { current, merged };
+  return merged;
 }
