@@ -896,6 +896,7 @@ app.on('window-all-closed', () => {
       await shutdown.quit(async () => await updateReadiness(sidecar.origin) === 'idle' &&
         !reopenRequested && !mainWindow && !draining && !pending.length);
       if (!shutdown.active && (reopenRequested || pending.length)) void openMainWindow();
+      if (!shutdown.active && !updates.staged) void updates.check('scheduled').catch(() => diagnostics.logger.log('updater', 'warn', 'check_failed'));
     });
   }
 });

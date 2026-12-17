@@ -426,10 +426,10 @@ export function createDesktopUpdates({
         status?.({ percent: 0 });
         await result.downloadPromise;
         status?.(null);
+        report?.({ ...metrics(), outcome: 'success' });
         if (closing) return;
         downloaded = version;
         payloads = payloadIdentity(result.updateInfo);
-        report?.({ ...metrics(), outcome: 'success' });
         changed?.();
       } catch (error) {
         updater.autoInstallOnAppQuit = false;

@@ -211,6 +211,26 @@ export function installTests({ nsisFixture, readyFixture, readyOffer, tick, desk
     }
   });
 
+  test('automatic Mac preflight refreshes a superseded offer without quitting', async t => {
+    const f = await readyFixture(t, 'darwin', 'unsupported');
+    f.result.resolve(readyOffer);
+    await f.updates.check('startup');
+    const checks = [];
+    f.updater.checkForUpdates = async () => {
+      checks.push(f.updater.autoDownload);
+      return { ...readyOffer, updateInfo: { version: '0.1.2' } };
+    };
+    const closed = once(f.window, 'closed');
+    f.window.close();
+    await closed;
+    f.app.emit('window-all-closed');
+    await tick();
+    await tick();
+    assert.deepEqual(checks, [false, true]);
+    assert.equal(f.updates.staged?.target, '0.1.2');
+    assert.ok(!f.actions.includes('stop') && !f.actions.includes('quit'));
+  });
+
   test('a running archive import prevents automatic Mac shutdown even after it leaves the queue', async t => {
     const started = Promise.withResolvers();
     const finished = Promise.withResolvers();
@@ -565,4 +585,30 @@ test('a failed full fallback clears differential bytes and progress before its f
   assert.equal(events.at(-1).type, 'download_finished');
   assert.equal(events.at(-1).transferred_bytes, undefined);
   assert.equal(events.at(-1).total_bytes, undefined);
+});
+
+test('a download finishing during exit still reports success without staging or prompting', async () => {
+  const events = [];
+  const started = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const updater = Object.assign(new EventEmitter(), {
+    async checkForUpdates() {
+      return { isUpdateAvailable: true, updateInfo: { version: '1.2.3' }, downloadPromise: finish.promise };
+    },
+  });
+  const updates = createDesktopUpdates({
+    platform: 'win32', packaged: true, env: {}, load: async () => updater,
+    report(event) {
+      events.push(event);
+      if (event.type === 'download_started') started.resolve();
+    },
+  });
+  const checking = updates.check('startup');
+  await started.promise;
+  await updates.prepareInstall('quit');
+  finish.resolve();
+  await checking;
+  assert.deepEqual(events.map(e => e.type), ['check_started', 'check_finished', 'download_started', 'download_finished']);
+  assert.equal(events.at(-1).outcome, 'success');
+  assert.equal(updates.staged, undefined);
 });
