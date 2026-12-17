@@ -263,9 +263,9 @@ test('only the latest successful save or an explicit discard retires its draft',
   saves.enqueue('p:a', async () => { throw new Error('offline'); }, () => cleared.push('pending'));
   first.resolve();
   await saving;
-  assert.deepEqual(cleared, []);
+  assert.equal(cleared.length, 0);
   assert.equal(await saves.canLeave(() => false), false);
-  assert.deepEqual(cleared, []);
+  assert.equal(cleared.length, 0);
   assert.equal(await saves.canLeave(() => true), true);
   assert.deepEqual(cleared, ['pending']);
   saves.enqueue('q:a', async () => {}, () => cleared.push('saved'));
