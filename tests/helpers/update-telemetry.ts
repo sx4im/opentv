@@ -158,3 +158,22 @@ it('pins the first offline observation and retires replay after a confirmed shut
   launch('0.1.5');
   assert.equal(events.length, 3);
 });
+
+it('an offline preflight cannot erase an earlier install confirmation awaiting delivery', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'opentv-pending-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const tracker = new OpenTvTracker({ spmA: null });
+  const events: Record<string, unknown>[] = [];
+  tracker.isActive = () => true;
+  tracker.capture = (event, props) => events.push({ event, ...props });
+  tracker.flush = async () => ({ accepted: 0, duplicate: 0, dropped: 0, rejected: 0, pending: 1, status: 'pending' });
+  const launch = (version: string) => createUpdateTracking(dir, dir, version, tracker);
+  launch('0.1.3').report({ type: 'install_started', target: '0.1.4', mode: 'quit' });
+  const next = launch('0.1.4');
+  await next.flush();
+  next.report({ type: 'install_finished', mode: 'restart', target: '0.1.5', outcome: 'failure', error_category: 'network' });
+  events.length = 0;
+  await launch('0.1.4').flush();
+  assert.equal(events[0]?.target_version, '0.1.4');
+  assert.equal(events[0]?.outcome, 'success');
+});

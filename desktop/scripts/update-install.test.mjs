@@ -199,6 +199,14 @@ export function installTests({ nsisFixture, readyFixture, readyOffer, tick, desk
     stop();
   });
 
+  test('a mandatory update explains how to leave the disk image and keeps manual download available', async t => {
+    const f = await readyFixture(t, 'darwin', 'unsupported', { location: 'volume', responses: [1] });
+    f.result.resolve({ isUpdateAvailable: true, updateInfo: { version: '0.1.4', minVersion: '0.1.3' } });
+    await f.updates.check('scheduled');
+    assert.match(f.dialogs[0].detail, /Applications/);
+    assert.ok(f.actions.some(action => action.endsWith('.dmg')));
+  });
+
   test('a test-channel build with Prod API uses the isolated consent profile', async t => {
     const homes = [];
     await readyFixture(t, 'darwin', 'unsupported', { channel: 'test', onTrackerHome: value => homes.push(value) });

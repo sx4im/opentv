@@ -967,7 +967,7 @@ function createUpdates() {
         installMenu();
       }
     },
-    async required(version, ready, url) {
+    async required(version, ready, url, move) {
       const t = strings();
       const state = await updateReadiness(sidecar.origin);
       if (shutdown.active) return;
@@ -988,7 +988,7 @@ function createUpdates() {
       const install = state === 'idle' && ready;
       const { response } = await show({
         type: 'warning', message,
-        detail: state === 'unavailable' ? t.paused : install ? t.unsupportedVersion : t.retryRequired,
+        detail: move ? t.move : state === 'unavailable' ? t.paused : install ? t.unsupportedVersion : t.retryRequired,
         buttons: [install ? t.saveRestart : t.recheck, t.downloadManually, t.quit + '…'],
         defaultId: 0, cancelId: 2,
       });

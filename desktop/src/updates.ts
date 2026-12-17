@@ -175,7 +175,7 @@ interface UpdateOptions {
   invalidated?: () => void;
   // The staged version or the minimum-version requirement changed.
   changed?: () => void;
-  required?: (version: string, ready: boolean, url: string) => Promise<'retry' | 'wait' | 'quit' | 'restart' | undefined>;
+  required?: (version: string, ready: boolean, url: string, move?: boolean) => Promise<'retry' | 'wait' | 'quit' | 'restart' | undefined>;
   userData: string;
   report?: Report;
   promptRelease: (version: string, shown: () => void) => Promise<'open' | 'skip' | 'later' | undefined>;
@@ -308,9 +308,9 @@ export function createDesktopUpdates({
     if (updater) updater.autoInstallOnAppQuit = false;
   }
 
-  async function enforce(target: string) {
+  async function enforce(target: string, move = false) {
     if (!required || closing) return;
-    const choice = await required(target, downloaded === target, installer);
+    const choice = move ? await required(target, false, installer, true) : await required(target, downloaded === target, installer);
     if (choice === 'quit' || !choice || closing) return;
     if (choice === 'restart' && updater && downloaded === target) await restartAndInstall(updater, target);
     // End this check before retrying. A cancelled canvas save or an aborted
@@ -399,7 +399,7 @@ export function createDesktopUpdates({
       if (updater && !downloaded) updater.autoInstallOnAppQuit = false;
       status?.({ failure: updateErrorCategory(error) });
       report?.({ type: 'check_finished', ...check, ...failure(error) });
-      if (mandatoryTarget) return enforce(mandatoryTarget);
+      if (mandatoryTarget) return enforce(mandatoryTarget, blocked);
       return blocked ? 'move' : 'failed';
     }
     const version = displayVersion(result?.updateInfo?.version);
@@ -423,7 +423,7 @@ export function createDesktopUpdates({
         ? (result.isUpdateAvailable ? version : String(floor)) : undefined;
       if (previous !== mandatoryTarget) changed?.();
     }
-    if (blocked) return mandatoryTarget ? enforce(mandatoryTarget) : 'move';
+    if (blocked) return mandatoryTarget ? enforce(mandatoryTarget, true) : 'move';
     if (downloaded) return mandatoryTarget ? enforce(mandatoryTarget) : manual ? offerRestart(updater, downloaded) : undefined;
     if (mandatoryTarget && !result?.isUpdateAvailable) return enforce(mandatoryTarget);
     if (!result) return 'failed';

@@ -115,7 +115,7 @@ export function createUpdateTracking(
         save({ ...install, error_category: event.error_category });
         return;
       }
-      remove();
+      if (install && install.target === updateVersion(event.target) && install.mode === event.mode) remove();
     }
     capture(event);
     if (event.type === 'install_finished') install = undefined;

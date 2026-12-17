@@ -1,3 +1,4 @@
+import { resolveIsolatedDesktopHome } from '../../server/config-path.ts';
 import { installTests } from './update-install.test.mjs';
 import './permissionGuide.test.mjs';
 import assert from 'node:assert/strict';
@@ -790,7 +791,9 @@ describe('desktop update entry points', () => {
     const previousHome = startup.previousHome;
     const home = previousHome ?? await mkdtemp(path.join(os.tmpdir(), 'opentv-startup-'));
     if (!previousHome) t.after(() => rm(home, { recursive: true, force: true }));
-    const config = path.join(home, 'config.json');
+    const isolated = resolveIsolatedDesktopHome({ testChannel: channel === 'test' && !testApi }, home);
+    const config = path.join(isolated ?? home, 'config.json');
+    await mkdir(path.dirname(config), { recursive: true });
     await writeFile(config, JSON.stringify({ settings: { locale } }));
     env = { ...env, OPENTV_CONFIG_PATH: config };
     const appData = path.join(home, 'appData');
@@ -946,6 +949,7 @@ describe('desktop update entry points', () => {
         API_ENV: testApi ? 'test' : 'prod',
         desktopEnvironment: testApi ? { candidate: { home, velaHome: home, saveSelection: next => actions.push('select ' + next) } } : { testChannel: channel === 'test' },
       },
+      '../../server/config-path.ts': { resolveIsolatedDesktopHome: env => resolveIsolatedDesktopHome(env, home) },
       './updatePolicy.ts': { updateReadiness: async () => readiness.shift() ?? 'idle' },
       './desktopTracking.ts': { createDesktopTracker: (_root, _version, trackerHome) => ({
         profile: startup.onTrackerHome?.(trackerHome),
@@ -981,7 +985,7 @@ describe('desktop update entry points', () => {
       './updates.ts': {
         createShutdown, updateErrorCategory: requireUpdateCategory,
         createDesktopUpdates: options => updates = createDesktopUpdates({
-          ...options, macLocation: async () => 'applications', platform, env: { APPIMAGE: 'app' }, signed: async () => true, load: async () => updater,
+          ...options, macLocation: async () => startup.location ?? 'applications', platform, env: { APPIMAGE: 'app' }, signed: async () => true, load: async () => updater,
         }),
       },
     };
