@@ -57,8 +57,10 @@ const mainBuild = await build({
   outExtension: { '.js': '.mjs' },
   format: 'esm',
   splitting: true,
-  // The Windows updater's YAML parser requires Node builtins. Give each ESM
-  // chunk a module-local require, including lazy imports, never the preload.
+  // Use yaml's tree-shakable ESM distribution for the Windows publisher check.
+  // The Node entry would retain unused CommonJS exports.
+  alias: { yaml: fileURLToPath(new URL('./browser/index.js', import.meta.resolve('yaml/package.json'))) },
+  // Give each ESM chunk a module-local require, including lazy imports, never the preload.
   banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" },
   external: ['electron', 'electron-updater'],
 });
