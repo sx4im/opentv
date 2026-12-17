@@ -1,6 +1,6 @@
 import type { StoreApi } from 'zustand';
 import type { CanvasDocument } from '@shared/types';
-import { api, ApiError } from '../api/client';
+import { api } from '../api/client';
 import type { AppState } from './useAppStore';
 import { captureDraft, draftMatches, draftScope, draftWriter, recoverDraft, type DraftKey } from './canvasDrafts';
 import { canvasBase, rememberCanvasBase } from './canvasBase';
@@ -106,53 +106,33 @@ export function canvasPersistence({
           warnDraft();
         }
       }
-      let queued = doc;
+      const cursor = { current: doc };
       canvasSaves.enqueue(key, async () => {
-        // An earlier PUT may have advanced the revision since enqueue. Read
-        // the latest snapshot only when this write reaches the head of the queue.
-        let sent = get().canvases[key];
-        // Never replay a failed write against a reloaded or replaced document.
-        if (sent !== queued && rebased.get(queued) !== sent) return;
-        queued = sent;
-        async function put() {
-          const attempts = unacknowledged.get(key) ?? [];
-          unacknowledged.set(key, attempts);
+        // Start the PUT synchronously so a subsequent edit cannot retarget
+        // this flush. Only response handling waits for the mounted chunk.
+        const sent = get().canvases[key];
+        if (sent !== cursor.current && rebased.get(cursor.current) !== sent) return;
+        cursor.current = sent;
+        const attempts = unacknowledged.get(key) ?? [];
+        unacknowledged.set(key, attempts);
+        let response;
+        if (attempts.length < 5) {
           try {
-            return await api.saveCanvas(activeProjectId, sent, clientSaveId);
-          } catch (error) {
-            // A client error rejected this attempt. A transport failure
-            // may hide a commit, even after several earlier offline writes.
-            if (error instanceof ApiError && error.status < 500) {
-              if (!attempts.length) unacknowledged.delete(key);
-            } else if (sent.revision && attempts.at(-1) !== sent) {
-              attempts.push(sent);
+            const saved = await api.saveCanvas(activeProjectId, sent, clientSaveId);
+            if (get().canvases[key] === sent) {
+              if (sent === doc) acknowledged.set(doc, saved);
+              set(state => ({ canvases: { ...state.canvases, [key]: saved } }));
+              return;
             }
-            throw error;
+            response = { saved };
+          } catch (error) {
+            response = { error };
           }
         }
-        // Read disk before another PUT would evict evidence of a lost ACK.
-        // While offline the latest draft keeps changing, but this list stays bounded.
-        let saved: CanvasDocument | undefined;
-        try {
-          if ((unacknowledged.get(key)?.length ?? 0) < 5) saved = await put();
-        } catch (error) {
-          if (!(error instanceof ApiError) || error.status !== 409 || !sent.revision) throw error;
-        }
-        if (!saved) {
-          const { rebaseConflict } = await import('./reconcileCanvas');
-          const { confirmAmbiguousSave } = await import('./discardCanvas');
-          const merged = await rebaseConflict({ get, set, key, unacknowledged, rebase }, sent, confirmAmbiguousSave, api.getCanvas);
-          if (!merged) return;
-          queued = sent = merged;
-          saved = await put();
-        }
-        if (get().canvases[key] === sent) {
-          if (queued === doc) acknowledged.set(doc, saved);
-          set(state => ({ canvases: { ...state.canvases, [key]: saved } }));
-        } else if (saved !== sent) {
-          const { rebasePending } = await import('./reconcileCanvas');
-          rebasePending({ get, set, key, unacknowledged, rebase }, saved, sent);
-        }
+        const { finishCanvasWrite } = await import('./writeCanvas');
+        await finishCanvasWrite({
+          activeProjectId, get, set, key, clientSaveId, unacknowledged, rebase,
+        }, cursor, response);
       }, departing => {
         unacknowledged.delete(key);
         retireDraft?.(departing);
