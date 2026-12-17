@@ -87,6 +87,7 @@ OpenDesign TV 的默认站点标识为 `spmA=9`，配置见 [`shared/tracking-co
 | `agent_connect_finished` | 业务事实 | Node 服务端 | 本机 Agent 检测、MCP 检查、配置、手动同步或启动自动连接完成 | [连接结果](../server/connection-tracking.ts) | 连接成功率 |
 | `desktop_update_check_started` | 业务事实 | Electron 主进程 | 支持的安装包实际开始检查 | [更新流程](../desktop/src/updates.ts) | 检查次数 |
 | `desktop_update_check_finished` | 业务事实 | Electron 主进程 | 检查结束，含已是最新、发现新版和失败 | 同上 | 检查成功率、新版可用率 |
+| `desktop_update_download_started` | 业务事实 | Electron 主进程 | 开始等待自动下载或缓存校验 | 同上 | 下载尝试次数 |
 | `desktop_update_download_finished` | 业务事实 | Electron 主进程 | macOS 或 Windows NSIS 下载并验证完成或失败 | 同上 | 下载成功率、耗时和差分占比 |
 | `desktop_update_prompt_failed` | 业务事实 | Electron 主进程 | 静音通知、弹窗调用、打开下载页或写入跳过版本失败 | 同上 | 提示及操作错误分布 |
 | `desktop_update_install_skipped` | 业务事实 | Electron 主进程 | 位置不支持、离线或撤回 | 同上 | 未安装原因 |
@@ -269,13 +270,14 @@ OpenDesign TV 的默认站点标识为 `spmA=9`，配置见 [`shared/tracking-co
 
 | 事件 | 计数与属性 |
 | --- | --- |
-| `desktop_update_check_started`、`desktop_update_check_finished` | 两者都带 `trigger`，取首次发起的 `startup`、`scheduled`（每四小时随机浮动 ±15 分钟与唤醒复查）或 `manual`。并发加入同一次检查只计一次。`metadata_only=true` 表示仅检查元数据，包括已有就绪版本时的定时复查、便携版和 AppImage。手动操作也复查就绪版本。安装前的安全复查不独立上报。结束时 `outcome=current / available / failure`，发现新版后下载失败不改变检查结果。 |
+| `desktop_update_check_started`、`desktop_update_check_finished` | 两者都带 `trigger`，取首次发起的 `startup`、`scheduled`（每四小时随机浮动 ±15 分钟与唤醒复查）或 `manual`。并发加入同一次检查只计一次。`metadata_only=true` 表示仅检查元数据，包括已有就绪版本时的定时复查、便携版和 AppImage。手动操作也复查就绪版本。安装前的安全复查不独立上报。结束时带整数毫秒 `duration_ms`（检查开始到元数据返回或失败）及 `outcome=current / available / failure`，发现新版后下载失败不改变检查结果。 |
+| `desktop_update_download_started` | 仅自动下载路径在发现新版后记录一次，含校验缓存包，不含已有就绪包的元数据复检。 |
 | `desktop_update_download_finished` | `outcome=success / failure`、整数毫秒 `duration_ms`、布尔值 `differential`。根据 electron-updater 6.8 的差分与回退日志前缀在本地判断，回退全量或未观察到差分时为 `false`。`transferred_bytes` 和 `total_bytes` 是最后一次下载进度回调的已传输字节及计划传输字节（差分时为增量，回退时为全量），无进度回调则不传。macOS 下载完成指 ZIP 摘要已校验，Squirrel 验签延至安装前。复用已暂存版本或交给浏览器下载不计。 |
 | `element_viewed`、`element_clicked` | `area=desktop_update`、`element=prompt`、`ui_tier=utility`、`page=other`、`prompt_kind=restart / release / notification / banner / settings`。静音通知以系统 `show` 为曝光，通知本体和操作按钮点击合计一次 `restart_install`。`banner` 是主窗口里的「新版本已就绪」常驻卡片：更新下载并校验完成且没有最低版本强制升级时显示，与系统通知是否弹出无关。每段可见期（就绪后首次显示、稍后到期再现、换版本或下次启动）只记一次曝光，渲染进程重载或重开窗口不重复计；点击记 `restart_install` 或 `later`，`later` 让本版本卡片隐藏 24 小时或到下次启动，到期由定时器、Mac 唤醒或窗口重新获得焦点触发再现。同一版本累计最多曝光 3 次，达到上限并收起后只保留可展开的小标记，不重复计曝光（跨启动计数，用户数据目录的 `update-reminders.json` 只记版本号和次数），之后只在设置里保留状态和重启按钮。`settings` 是设置「关于」里的重启按钮，只记点击不记曝光。两者都由 Electron 主进程经更新埋点上报，受同一遥测同意控制；点击重启后按正常的 `install_started` 流程计安装，有任务运行而被拒绝时没有后续安装事件。点击的 `option_value` 为 `restart_install / later / open_download / skip_version`，仅打开下载页时 `nav_target=external`，其余为 `none`。 |
 | `desktop_update_prompt_failed` | `outcome=failure`、`prompt_kind`、`action=show / open / skip`。打开下载页失败仍保留用户的点击意图。`prompt_kind=notification` 时 `error_category` 只取有界类别：`notification_disabled`（Windows 设置或应用能力阻止通知 0x803E0111 / 0x803E0112 / 0x803E0114，macOS 未授权通知）、`platform_unavailable`（通知平台不可用 0x803E0105 或权限不足 0x803E0208）、`dropped`（未展示即被丢弃 0x803E0207），其余为 `other`；不上报 Electron 返回的原文。通知失败或系统不支持通知时，应用内就绪卡片照常显示。 |
 | `desktop_update_install_skipped` | `reason=location / offline / withdrawn`。macOS 预检和检查事件携带有界 `install_location=applications / volume / translocated / outside / read_only`，无本地路径。退出复检离线或 3 秒超时只跳过安装。立即重启时仍按原口径上报复检错误。 |
-| `desktop_update_install_started` | 同进程内成功下载后再安装时附 `time_since_download_ms`（单调时钟整数毫秒，含缓存命中后的等待时间）。停止本机服务后，按首个已就绪版本记录 `install_mode=quit / restart`（正常退出 / 立即重启）。用户数据目录的 `pending-update.json` 仅记目标版本和方式。安装前复查不通过时取消安装。 |
-| `desktop_update_install_finished` | `install_mode`、`outcome=success / failure`。下次启动时只消费一次标记，运行版本匹配才记成功。两个有效版本不符且无已知错误时记 `failure / not_applied`，无法区分安装器失败、取消和手动换版。已知错误优先，授权撤回或标记非法时丢弃。立即重启时，联网复核失败、Squirrel 验签失败、停止服务或安装错误当场报一次失败并清理标记。安装前复核报错可以没有对应的 `install_started`，撤回或替换安装包不算安装失败。退出钩子内的安装错误只追加白名单类别，留待下次启动上报一次失败。未确认的安装没有终态。 |
+| `desktop_update_install_started` | 同进程内成功下载后再安装时附 `time_since_download_ms`（单调时钟整数毫秒，含缓存命中后的等待时间）。停止本机服务后，按首个已就绪版本记录 `install_mode=quit / restart`（正常退出 / 立即重启）。用户数据目录的 `pending-update.json` 记录目标版本、方式、来源版本、开始时间和必要的补报状态。安装前复查不通过时取消安装。退出安装和重启安装都先等 SDK 排空，3 秒后仍有 pending 再等最多 1.5 秒。仍未确认时下次启动先补报 started，未收到 ACK 时可能重复。 |
+| `desktop_update_install_finished` | `install_mode`、`outcome=success / failure`。附 `from_version` 和从安装开始到首启或报错的 `duration_ms`（含用户等待时间，时钟回拨按零计）。旧标记无来源时记 unknown，缺时间则不传耗时。下次启动消费标记并立即排空，运行版本匹配才记成功。断网时保留首次观察结果供补报。两个有效版本不符且无已知错误时记 `failure / not_applied`，无法区分安装器失败、取消和手动换版。已知错误优先，授权撤回或标记非法时丢弃。立即重启时，联网复核失败、Squirrel 验签失败、停止服务或安装错误当场报一次失败并清理标记。安装前复核报错可以没有对应的 `install_started`，撤回或替换安装包不算安装失败。退出钩子内的安装错误只追加白名单类别，留待下次启动上报一次失败。未确认的安装没有终态。 |
 
 ### 4.7 桌面启动与会话健康
 

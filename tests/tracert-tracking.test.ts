@@ -281,7 +281,9 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     report({ type: 'prompt_shown', target, prompt: 'restart' });
     report({ type: 'prompt_choice', target, prompt: 'restart', choice: 'restart_install' });
     report(install);
-    assert.deepEqual(JSON.parse(await readFile(marker, 'utf8')), { target, mode: 'restart' });
+    const { startedAt, ...saved } = JSON.parse(await readFile(marker, 'utf8'));
+    assert.ok(Number.isSafeInteger(startedAt));
+    assert.deepEqual(saved, { target, mode: 'restart', from: '0.1.0' });
     report({ type: 'install_finished', mode: 'restart', target, outcome: 'failure', error_category: 'signature' });
     assert.equal(existsSync(marker), false);
     report(install);
@@ -297,7 +299,6 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     report(unsafe);
     report({ type: 'check_finished', trigger: 'manual', metadata_only: false, outcome: 'failure', error_category: 'network', target: unsafe.debug });
     await flush();
-
     const events = collector.events;
     assert.deepEqual(events.map(e => e.event), [
       'desktop_update_check_started', 'desktop_update_check_finished', 'desktop_update_download_finished',
@@ -343,7 +344,6 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     assert.equal(props[11].target_version, 'unknown');
     assert.equal(props[12].target_version, 'unknown');
     assert.doesNotMatch(JSON.stringify(events), /alice|private|invalid\.test/);
-
     collector.reset();
     // Squirrel may reject the ZIP before shutdown creates an install marker.
     report({ type: 'install_finished', mode: 'restart', target, outcome: 'failure', error_category: 'signature' });

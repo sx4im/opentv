@@ -343,16 +343,16 @@ test('update telemetry distinguishes differential, full fallback, choices and in
   for (const mode of [undefined, 'delta', 'fallback']) {
     const list = await events({ mode, click: true });
     assert.deepEqual(list.map(e => e.type), [
-      'check_started', 'check_finished', 'download_finished', 'prompt_shown', 'prompt_choice', 'install_started',
+      'check_started', 'check_finished', 'download_started', 'download_finished', 'prompt_shown', 'prompt_choice', 'install_started',
     ]);
     assert.equal(list[1].outcome, 'available');
-    assert.equal(list[2].outcome, 'success');
-    assert.ok(Number.isInteger(list[2].duration_ms) && list[2].duration_ms >= 0);
-    assert.equal(list[2].differential, mode === 'delta');
-    assert.equal(list[3].prompt, 'notification');
-    assert.equal(list[5].mode, 'restart');
-    assert.equal(list[4].choice, 'restart_install');
-    assert.equal(list[5].target, '1.2.3');
+    assert.equal(list[3].outcome, 'success');
+    assert.ok(Number.isInteger(list[3].duration_ms) && list[3].duration_ms >= 0);
+    assert.equal(list[3].differential, mode === 'delta');
+    assert.equal(list[4].prompt, 'notification');
+    assert.equal(list[6].mode, 'restart');
+    assert.equal(list[5].choice, 'restart_install');
+    assert.equal(list[6].target, '1.2.3');
   }
   assert.equal((await events({ manual: true, accept: false })).at(-1).choice, 'later');
   assert.equal((await events({ failure: 'native' })).at(-1).error_category, 'signature');
@@ -381,7 +381,7 @@ test('update telemetry distinguishes differential, full fallback, choices and in
     const error = Object.assign(new Error('alice@example.invalid /Users/alice https://invalid.test?private'), { code });
     for (const failure of ['check', 'download']) {
       const list = await events({ failure, error });
-      assert.equal(list.length, failure === 'check' ? 2 : 3);
+      assert.equal(list.length, failure === 'check' ? 2 : 4);
       assert.equal(list.at(-1).type, failure + '_finished');
       assert.equal(list.at(-1).outcome, 'failure');
       assert.equal(list.at(-1).error_category, category);

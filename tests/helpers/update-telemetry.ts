@@ -52,3 +52,71 @@ it('observes connection results without changing host responses or forwarding id
   assert.ok(events.every(e => e.event === 'agent_connect_finished' && e.surface === 'desktop' && e.outcome === 'failure'));
   assert.doesNotMatch(JSON.stringify(events), /private/);
 });
+
+it('waits for pending install batches before quit or restart and confirms the upgrade on first launch', async t => {
+  const { createShutdown } = await import('../../desktop/src/updates.ts');
+  for (const mode of ['quit', 'restart'] as const) {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'opentv-flush-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const events: Record<string, unknown>[] = [];
+    const actions: string[] = [];
+    const tracker = new OpenTvTracker({ spmA: null });
+    tracker.isActive = () => true;
+    tracker.capture = (event, props) => events.push({ event, ...props });
+    const drained = Promise.withResolvers<void>();
+    const totals = { accepted: 0, rejected: 0, duplicate: 0, dropped: 0 };
+    tracker.flush = async () => {
+      actions.push('flush');
+      if (actions.length === 1) return { ...totals, status: 'pending', pending: 1 };
+      await drained.promise;
+      return { ...totals, status: 'confirmed', pending: 0 };
+    };
+    const launch = (version: string) => createUpdateTracking(dir, dir, version, tracker);
+    const tracking = launch('0.1.3');
+    const target = '0.1.4';
+    tracking.report({ type: 'check_started', trigger: 'scheduled', metadata_only: false });
+    tracking.report({ type: 'check_finished', trigger: 'scheduled', metadata_only: false, outcome: 'available', target });
+    const updater = { on() {}, once() {}, quitAndInstall() { actions.push('restart'); } } as unknown as Parameters<ReturnType<typeof createShutdown>['restartAndInstall']>[0];
+    const shutdown = createShutdown(async () => {}, () => { actions.push('quit'); }, assert.fail,
+      { ...tracking, staged: () => ({ updater, target }) });
+    const done = mode === 'quit' ? shutdown.quit() : shutdown.restartAndInstall(updater, target);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(actions, ['flush', 'flush']);
+    drained.resolve();
+    await done;
+    assert.equal(actions.at(-1), mode);
+    launch(target);
+    launch(target);
+    assert.deepEqual(events.map(e => e.event), ['desktop_update_check_started', 'desktop_update_check_finished',
+      'desktop_update_install_started', 'desktop_update_install_finished']);
+    assert.equal(events.at(-1)?.from_version, '0.1.3');
+    assert.equal(events.at(-1)?.outcome, 'success');
+    assert.ok(Number.isSafeInteger(events[1].duration_ms));
+    assert.ok(Number.isSafeInteger(events[3].duration_ms));
+    assert.equal(actions.at(-1), 'flush');
+  }
+});
+
+it('recovers unconfirmed starts before the first launch result and reads legacy install markers', async t => {
+  const { writeFile } = await import('node:fs/promises');
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'opentv-replay-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const tracker = new OpenTvTracker({ spmA: null });
+  const events: Record<string, unknown>[] = [];
+  tracker.isActive = () => true;
+  tracker.capture = (event, props) => events.push({ event, ...props });
+  tracker.flush = async () => ({ accepted: 0, duplicate: 0, dropped: 0, rejected: 0, pending: 1, status: 'pending' });
+  const launch = (version: string) => createUpdateTracking(dir, dir, version, tracker);
+  const source = launch('0.1.3');
+  source.report({ type: 'install_started', target: '0.1.4', mode: 'quit' });
+  await source.flush();
+  events.length = 0;
+  tracker.flush = async () => ({ accepted: 2, duplicate: 0, dropped: 0, rejected: 0, pending: 0, status: 'confirmed' });
+  launch('0.1.4');
+  assert.deepEqual(events.map(e => e.event), ['desktop_update_install_started', 'desktop_update_install_finished']);
+  assert.equal(events[0].current_version, '0.1.3');
+  await writeFile(path.join(dir, 'pending-update.json'), JSON.stringify({ target: '0.1.3', mode: 'quit' }));
+  launch('0.1.3');
+  assert.equal(events.at(-1)?.from_version, 'unknown');
+  assert.equal(events.at(-1)?.outcome, 'success');
+});

@@ -467,6 +467,7 @@ export function createDesktopUpdates({
         transferred_bytes: transferred, total_bytes: total,
       } as const);
       try {
+        report?.({ type: 'download_started', target: version });
         if (!result.downloadPromise) throw new Error('Missing download');
         status?.({ percent: 0 });
         await result.downloadPromise;

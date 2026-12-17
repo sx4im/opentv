@@ -18,6 +18,7 @@ type Prompt = { target: string; prompt: 'restart' | 'release' | 'notification' |
 export type UpdateEvent =
   | ({ type: 'check_started' } & Check)
   | ({ type: 'check_finished'; target?: string } & Check & ({ outcome: 'current' | 'available' } | Failure))
+  | { type: 'download_started'; target?: string }
   | ({ type: 'download_finished'; target?: string; duration_ms: number; differential: boolean; transferred_bytes?: number; total_bytes?: number } & ({ outcome: 'success' } | Failure))
   | ({ type: 'prompt_shown' } & Prompt)
   | ({ type: 'prompt_choice'; choice: 'restart_install' | 'later' | 'open_download' | 'skip_version' } & Prompt)
@@ -34,12 +35,15 @@ export function createUpdateTracking(
   const updateVersion = (value?: string) => channel === 'test' && typeof value === 'string' &&
     /^v?\d{1,9}\.\d{1,9}\.\d{1,9}-test\.\d{1,9}$/.test(value) ? value.replace(/^v/, '') : releaseVersion(value);
   const current = updateVersion(version);
+  let checkStart: number | undefined;
+  let install: { target: string; mode: Install['mode']; from: string; startedAt: number; retryStart?: boolean } | undefined;
   let downloaded: { target: string; at: number } | undefined;
 
-  function capture(event: UpdateEvent) {
+  function capture(event: UpdateEvent, from = current, startedAt = install?.startedAt, replay = false) {
+    if (event.type === 'check_started') checkStart = performance.now();
     const target = updateVersion('target' in event ? event.target : undefined);
     const common = {
-      current_version: current ?? 'unknown', target_version: target ?? 'unknown',
+      current_version: (replay ? from : current) ?? 'unknown', target_version: target ?? 'unknown',
       platform: process.platform, arch: process.arch, update_source: channel, release_channel: channel,
     };
     const ctx = { surface: 'desktop' } as const;
@@ -59,6 +63,12 @@ export function createUpdateTracking(
     }
     tracker.capture('desktop_update_' + event.type, {
       ...common,
+      ...(event.type === 'check_finished' && checkStart !== undefined &&
+        { duration_ms: Math.max(0, Math.round(performance.now() - checkStart)) }),
+      ...(event.type === 'install_finished' && {
+        from_version: from ?? 'unknown',
+        ...(startedAt !== undefined && { duration_ms: Math.max(0, Date.now() - startedAt) }),
+      }),
       ...('install_location' in event && { install_location: event.install_location }),
       ...(event.type === 'install_skipped' && { reason: event.reason }),
       ...(event.type === 'install_started' && downloaded && downloaded.target === target &&
@@ -76,48 +86,92 @@ export function createUpdateTracking(
     }, ctx);
   }
 
+  function save(value: object) {
+    try {
+      writeFileSync(marker, JSON.stringify(value), { mode: 0o600 });
+    } catch { /* fail-open: a read-only profile cannot block an update. */ }
+  }
+
+  function remove() {
+    try {
+      unlinkSync(marker);
+    } catch { /* fail-open: there may be no pending install. */ }
+  }
+
   function report(event: UpdateEvent) {
     if (event.type === 'download_finished' && event.outcome === 'success' && event.target && tracker.isActive()) {
       downloaded = { target: updateVersion(event.target) ?? '', at: performance.now() };
     }
-    if (event.type === 'install_started' || event.type === 'install_finished') {
-      // A normal quit can emit an installer error inside the synchronous OS
-      // quit hook. Save only its category for the next launch in that case.
-      const lateFailure = event.type === 'install_finished' && event.outcome === 'failure' && event.mode === 'quit';
+    if (event.type === 'install_started') {
       const target = updateVersion(event.target);
-      try {
-        if (target && tracker.isActive() && (event.type === 'install_started' || lateFailure)) {
-          writeFileSync(marker, JSON.stringify({
-            target, mode: event.mode, ...(lateFailure && { error_category: event.error_category }),
-          }), { mode: 0o600 });
-        } else {
-          unlinkSync(marker);
-        }
-      } catch { /* fail-open: telemetry must never block installation. */ }
-      if (lateFailure) return;
+      install = target && tracker.isActive()
+        ? { target, mode: event.mode, from: current ?? 'unknown', startedAt: Date.now() } : undefined;
+      if (install) save(install);
+      else remove();
+    }
+    if (event.type === 'install_finished') {
+      // An NSIS error inside the synchronous quit hook has to wait until next launch.
+      if (event.mode === 'quit' && event.outcome === 'failure' && install && tracker.isActive()) {
+        save({ ...install, error_category: event.error_category });
+        return;
+      }
+      remove();
     }
     capture(event);
+    if (event.type === 'install_finished') install = undefined;
   }
 
-  // Consume on the first launch even on mismatch or opt-out. Never forward
-  // arbitrary fields from the marker or credit a later manual upgrade.
+  // The SDK can return pending (for example during retry backoff). Only
+  // extend shutdown for an actual install. Never wait forever on a proxy.
+  async function drain() {
+    const result = await tracker.flush(3000);
+    return result?.status === 'pending' && tracker.isActive() ? tracker.flush(1500) : result;
+  }
+
+  // Consume the old marker once. Pin the first-launch outcome if the collector
+  // is offline so a later manual upgrade cannot turn a failure into a success.
+  let confirming: Promise<unknown> | undefined;
   try {
     const raw = readFileSync(marker, 'utf8');
-    unlinkSync(marker);
+    remove();
     const pending = JSON.parse(raw);
     const target = updateVersion(pending.target);
     const mode = pending.mode;
-    if (target && (mode === 'restart' || mode === 'quit')) {
-      const category = categories.find(value => value === pending.error_category);
-      if (category) {
-        capture({ type: 'install_finished', mode, target, outcome: 'failure', error_category: category });
-      } else if (pending.error_category === undefined && current) {
-        capture(target === current
-          ? { type: 'install_finished', mode, target, outcome: 'success' }
-          : { type: 'install_finished', mode, target, outcome: 'failure', error_category: 'not_applied' });
-      }
+    const from = updateVersion(pending.from) ?? 'unknown';
+    const startedAt = Number.isSafeInteger(pending.startedAt) && pending.startedAt > 0 ? pending.startedAt : undefined;
+    const category = categories.find(value => value === pending.error_category);
+    const observed = pending.observed === undefined ? current : updateVersion(pending.observed);
+    if (tracker.isActive() && target && (mode === 'restart' || mode === 'quit') &&
+        (category || (pending.error_category === undefined && observed))) {
+      const retryStart = pending.retryStart === true && from !== 'unknown';
+      if (retryStart) capture({ type: 'install_started', mode, target }, from, startedAt, true);
+      const error = category ?? (target !== observed ? 'not_applied' : undefined);
+      capture(error
+        ? { type: 'install_finished', mode, target, outcome: 'failure', error_category: error }
+        : { type: 'install_finished', mode, target, outcome: 'success' }, from, startedAt);
+      confirming = drain().then(result => {
+        if (!install && result?.status === 'pending' && tracker.isActive()) {
+          save({ target, mode, from, startedAt, observed, retryStart, error_category: error });
+        }
+      });
     }
-  } catch { /* fail-open: no valid pending installation to report. */ }
+  } catch { /* fail-open: missing or malformed markers do not affect startup. */ }
 
-  return { report, flush: () => tracker.isActive() ? tracker.flush(1000) : undefined };
+  async function flush() {
+    await confirming;
+    if (!tracker.isActive()) {
+      if (install) remove();
+      return;
+    }
+    if (!install) return tracker.flush(1000);
+    const result = await drain();
+    if (!tracker.isActive()) remove();
+    else if (result?.status === 'pending') {
+      install.retryStart = true;
+      save(install);
+    }
+    return result;
+  }
+
+  return { report, flush };
 }
