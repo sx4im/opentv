@@ -1,10 +1,11 @@
 import { Dialog } from '@base-ui/react/dialog';
 import '../common/confirm-dialog.css';
 import { Button } from 'open-design-ui/button';
-import { useEffect, useState } from 'react';
+import { use, useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
+import { PortalContainer } from '../../productRoot';
 import { buildWorkspacePath } from '../../router/paths';
-import { availableDrafts, draftMatches, draftScope, readDraft, removeDraft, type CanvasDraft, type DraftKey } from '../../store/canvasDrafts';
+import { availableDrafts, claimDraft, draftMatches, draftScope, readDraft, removeDraft, type CanvasDraft, type DraftKey } from '../../store/canvasDrafts';
 import { useAppStore } from '../../store/useAppStore';
 import { useI18n } from '../../store/useI18n';
 
@@ -56,14 +57,16 @@ export function CanvasDraftRecovery() {
   function accept() {
     if (home) {
       void navigate(buildWorkspacePath(key[2], 'canvas', key[3]));
-    } else if (current && restore(key, draft, current)) {
-      dismiss();
+    } else if (current) {
+      void claimDraft(key, latest => restore(key, latest, current))
+        .then(consumed => { if (consumed) dismiss(); })
+        .catch(() => pushToast(copy.unavailable, 'error'));
     }
   }
 
   return (
     <Dialog.Root open onOpenChange={open => { if (!open) dismiss(); }}>
-      <Dialog.Portal>
+      <Dialog.Portal container={use(PortalContainer)}>
         <Dialog.Backdrop className="otv-modal-backdrop otv-confirm-backdrop" />
         <Dialog.Viewport className="otv-confirm-viewport">
           <Dialog.Popup className="otv-modal otv-modal-sm otv-confirm-dialog" onKeyDown={e => e.stopPropagation()}>

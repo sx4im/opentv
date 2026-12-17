@@ -119,7 +119,7 @@ test('a pending undo survives an earlier deletion ACK and can be reopened from h
     const records = db.transaction('drafts').objectStore('drafts').getAll();
     db.close();
     return new Promise<boolean>(resolve => {
-      records.onsuccess = () => resolve(JSON.parse(records.result[0].payload).base.revision === expected);
+      records.onsuccess = () => resolve(JSON.parse(records.result[0].payload).base?.revision === expected);
     });
   }, {}, revision);
   assert.equal((await store.getCanvas(project.id, canvas.id)).nodes.length, 0);
@@ -131,5 +131,53 @@ test('a pending undo survives an earlier deletion ACK and can be reopened from h
   const restored = home.waitForResponse(res => res.url() === endpoint && res.request().method() === 'PUT' && res.ok());
   await home.locator('[data-testid="canvas-draft-restore"]').click();
   await restored;
+  assert.equal((await store.getCanvas(project.id, canvas.id)).nodes[0]?.id, node.id);
+});
+
+test('a lost PUT response cannot erase a later undo, and a second tab cannot replay consumed edits', async t => {
+  const fixture = await fixtureForDraft(t);
+  if (!fixture) return;
+  const { open, route, endpoint, selector, store, project, canvas, node } = fixture;
+  const page = await open(route);
+  await page.waitForSelector(selector);
+  await page.setRequestInterception(true);
+  page.on('request', req => {
+    if (req.method() !== 'PUT' || req.url() !== endpoint) void req.continue();
+  });
+  const deleting = page.waitForRequest(req => req.method() === 'PUT' && req.url() === endpoint && !JSON.parse(req.postData()!).nodes.length);
+  await page.locator(selector + ' .otv-node-eyebrow-title').click();
+  await page.keyboard.press('Delete');
+  await deleting;
+  await store.updateCanvas(project.id, canvas.id, { nodes: [] });
+  await page.keyboard.down('Control');
+  await page.keyboard.press('z');
+  await page.keyboard.up('Control');
+  await page.waitForSelector(selector);
+  await page.waitForFunction(async () => {
+    const db = await new Promise<IDBDatabase>(resolve => {
+      const req = indexedDB.open('opentv-canvas-drafts');
+      req.onsuccess = () => resolve(req.result);
+    });
+    const records = db.transaction('drafts').objectStore('drafts').getAll();
+    db.close();
+    return new Promise<boolean>(resolve => {
+      records.onsuccess = () => resolve(JSON.parse(records.result[0].payload).canvas.nodes.length === 1);
+    });
+  });
+  await page.close({ runBeforeUnload: false });
+  const first = await open(route);
+  const second = await open(route);
+  const button = '[data-testid="canvas-draft-restore"]';
+  await Promise.all([first.waitForSelector(button), second.waitForSelector(button)]);
+  const saved = first.waitForResponse(res => res.url() === endpoint && res.request().method() === 'PUT' && res.ok());
+  await first.locator(button).click();
+  await saved;
+  assert.equal((await store.getCanvas(project.id, canvas.id)).nodes[0]?.id, node.id);
+  const writes: string[] = [];
+  second.on('request', r => { if (r.url() === endpoint && r.method() === 'PUT') writes.push(r.url()); });
+  await second.locator(button).click();
+  await second.waitForSelector(button, { hidden: true });
+  assert.equal(await second.evaluate(() => (window as Window & { flushCanvasSaves?: () => Promise<boolean> }).flushCanvasSaves?.()), true);
+  assert.deepEqual(writes, []);
   assert.equal((await store.getCanvas(project.id, canvas.id)).nodes[0]?.id, node.id);
 });

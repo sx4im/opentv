@@ -100,9 +100,9 @@ async function loadCanvasStore(t: TestContext) {
   });
   const { useAppStore, initializeStore } = await server.ssrLoadModule('/src/store/useAppStore.ts');
   session = initializeStore({ get: () => null, set() {} });
-  const { api } = await server.ssrLoadModule('/src/api/client.ts');
+  const { api, ApiError } = await server.ssrLoadModule('/src/api/client.ts');
   const { canvasSaves } = await server.ssrLoadModule('/src/store/canvasSaves.ts');
-  return { useAppStore, api, canvasSaves };
+  return { useAppStore, api, canvasSaves, ApiError };
 }
 
 test('OPEND-7279: deleting selected edges saves one undoable edit and keeps unrelated edges', async context => {
@@ -306,4 +306,27 @@ test('undo and redo restore canvas-level fields after recovery across revisions'
   assert.equal(state.getActiveCanvas().name, 'Edited');
   assert.ok(state.getActiveCanvas().consistencyLock.locked);
   await canvasSaves.flushAll();
+});
+
+test('undo after a 409 rebase preserves remote additions in the recovery history', async t => {
+  const { useAppStore, api, canvasSaves, ApiError } = await loadCanvasStore(t);
+  const base = { projectId: 'p', id: 'a', name: 'Scene', revision: 'one', nodes: [], edges: [] };
+  const remote = { ...base, revision: 'two', nodes: [{ id: 'remote', type: 'text', data: {}, position: { x: 0, y: 0 } }] };
+  useAppStore.setState({ activeProjectId: 'p', activeCanvasId: 'a', canvases: { 'p:a': base } });
+  const state = useAppStore.getState();
+  state.pushHistorySnapshot();
+  useAppStore.setState({ canvases: { 'p:a': { ...base, name: 'Edited' } } });
+  api.getCanvas = async () => remote;
+  let attempts = 0;
+  api.saveCanvas = async () => {
+    if (!attempts++) throw new ApiError('conflict', 409);
+    throw new Error('offline');
+  };
+  await state.saveActiveCanvas(true);
+  assert.equal(canvasSaves.status(), 'error');
+  api.saveCanvas = async (_: string, doc: CanvasDocument) => doc;
+  state.undo();
+  await canvasSaves.flushAll();
+  assert.deepEqual(state.getActiveCanvas().nodes, remote.nodes);
+  assert.equal(state.getActiveCanvas().name, base.name);
 });

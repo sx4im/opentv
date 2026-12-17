@@ -82,13 +82,17 @@ export function recoveryFields({ name, viewport, consistencyLock }: Pick<CanvasD
   return { name, viewport, consistencyLock };
 }
 
+export function recoveryHistory(current: CanvasDocument) {
+  return [{ nodes: current.nodes, edges: current.edges, fields: recoveryFields(current) }];
+}
+
 export function recoverDraft(draft: CanvasDraft, current: CanvasDocument) {
   if (draft.canvas.revision === current.revision) return draft;
   // A background job may have added outputs since the crash. Avoid replaying
   // old undo entries across revisions. One Undo returns to the disk snapshot.
   const canvas = draft.base ? reconcileCanvas(draft.canvas, current, draft.base) :
     { ...draft.canvas, revision: current.revision };
-  return { canvas, past: [{ nodes: current.nodes, edges: current.edges, fields: recoveryFields(current) }], future: [] };
+  return { canvas, past: recoveryHistory(current), future: [] };
 }
 
 const retention = 7 * 24 * 60 * 60 * 1000;
@@ -162,10 +166,33 @@ export async function availableDrafts(scope: string) {
   return keys.filter(key => key[0] === scope && key[4] !== writer && !live.has(lockPrefix + key[4]));
 }
 
+// Serialize recovery with other tabs' restore and discard decisions. Keep the
+// orphan intact on a stale navigation. Transfer it to the new writer in the
+// same transaction so a crash before the next capture cannot lose the edit.
+export async function claimDraft(key: DraftKey, apply: (draft: CanvasDraft) => boolean) {
+  let consumed = false;
+  await transaction(store => {
+    const request = store.get(key);
+    request.onsuccess = () => {
+      const record = request.result;
+      const draft = record && record.savedAt >= Date.now() - retention && decodeDraft(key, record.payload);
+      if (!draft) {
+        consumed = true;
+        return;
+      }
+      if (!apply(draft) || !writer) return;
+      store.put(record, [key[0], key[1], key[2], key[3], writer]);
+      store.delete(key);
+      consumed = true;
+    };
+  });
+  return consumed;
+}
+
 // A writer owns its slot for the renderer lifetime. IDB serializes readwrite
 // transactions on the same store, including an ACK racing an earlier put.
 export function captureDraft(
-  key: DraftKey, draft: CanvasDraft, warn: () => void, recovered?: DraftKey,
+  key: DraftKey, draft: CanvasDraft, warn: () => void,
 ) {
   if (!writer) {
     writer = key[4];
@@ -177,7 +204,6 @@ export function captureDraft(
     if (payload) {
       void transaction(store => {
         store.put({ savedAt: Date.now(), payload }, key);
-        if (recovered) store.delete(recovered);
         prune(store);
       }).catch(warn);
     } else {

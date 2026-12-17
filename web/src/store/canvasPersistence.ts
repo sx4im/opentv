@@ -3,7 +3,7 @@ import type { CanvasDocument } from '@shared/types';
 import { api, ApiError } from '../api/client';
 import type { AppState } from './useAppStore';
 import { getTranslations } from '../i18n';
-import { captureDraft, draftMatches, draftScope, recoverDraft, type DraftKey } from './canvasDrafts';
+import { captureDraft, draftMatches, draftScope, recoverDraft, recoveryHistory, type DraftKey } from './canvasDrafts';
 import { canvasBase, reconcileCanvas, rememberCanvasBase } from './reconcileCanvas';
 
 interface Context {
@@ -24,7 +24,10 @@ export function canvasPersistence({
   const { hasUnsavedChanges } = canvasSaves;
   const rebased = new WeakMap<CanvasDocument, CanvasDocument>();
   const slots = new WeakMap<CanvasDocument, DraftKey>();
-  const recovering = new WeakMap<CanvasDocument, DraftKey>();
+  // A PUT may already be on disk even if its response never arrives. Until
+  // the ACK, a subsequent edit cannot safely be diffed against the old base.
+  // Omit it so a revision change requires the explicit replacement prompt.
+  const unacknowledged = new Set<string>();
   let warned = false;
   function warnDraft() {
     if (warned || signal.aborted) return;
@@ -38,8 +41,9 @@ export function canvasPersistence({
     const state = get();
     const key = canvasKey(doc.projectId, doc.id);
     return captureDraft(slot, {
-      canvas: doc, base: canvasBase(doc), past: state.historyPast[key] ?? [], future: state.historyFuture[key] ?? [],
-    }, warnDraft, recovering.get(doc));
+      canvas: doc, base: unacknowledged.has(key) ? undefined : canvasBase(doc),
+      past: state.historyPast[key] ?? [], future: state.historyFuture[key] ?? [],
+    }, warnDraft);
   }
 
   function rebase(current: CanvasDocument, next: CanvasDocument) {
@@ -61,7 +65,6 @@ export function canvasPersistence({
           !draftMatches(draftKey, scope, root, draft.canvas)) return false;
       const { canvas, past, future } = recoverDraft(draft, expected);
       rememberCanvasBase(expected, canvas);
-      recovering.set(canvas, draftKey);
       set({
         canvases: { ...state.canvases, [key]: canvas },
         historyPast: { ...state.historyPast, [key]: past },
@@ -96,6 +99,7 @@ export function canvasPersistence({
         // Never replay a failed write against a reloaded or replaced document.
         if (sent !== queued && rebased.get(queued) !== sent) return;
         queued = sent;
+        unacknowledged.add(key);
         let saved: CanvasDocument;
         try {
           saved = await api.saveCanvas(activeProjectId, sent, clientSaveId);
@@ -104,14 +108,22 @@ export function canvasPersistence({
           const latest = await api.getCanvas(activeProjectId, activeCanvasId, AbortSignal.timeout(6000));
           const current = get().canvases[key];
           const merged = reconcileCanvas(current, latest);
+          unacknowledged.delete(key);
+          set(state => ({
+            canvases: { ...state.canvases, [key]: merged },
+            historyPast: { ...state.historyPast, [key]: recoveryHistory(latest) },
+            historyFuture: { ...state.historyFuture, [key]: [] },
+            ...(state.getActiveCanvas() === current && { canUndo: true, canRedo: false }),
+          }));
           rebase(current, merged);
-          set(state => ({ canvases: { ...state.canvases, [key]: merged } }));
           // A newer queued write owns the merged snapshot. Otherwise retry once
           // immediately, leaving further conflicts to the bounded backoff.
           if (current !== sent) throw error;
           queued = sent = merged;
+          unacknowledged.add(key);
           saved = await api.saveCanvas(activeProjectId, sent, clientSaveId);
         }
+        unacknowledged.delete(key);
         set(state => {
           const current = state.canvases[key];
           if (current === sent) {
