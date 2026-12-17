@@ -1,6 +1,18 @@
 import { openskydiveZh } from './openskydive.ts';
 
 export const zh = {
+  canvasDraft: {
+    title: '恢复未保存的改动？',
+    open: '查看草稿',
+    restore: '恢复草稿',
+    discard: '丢弃草稿',
+    later: '稍后再说',
+    home: '此画布有一份本地草稿。',
+    same: '恢复后，未保存的改动将写入此画布。',
+    conflict: '画布已有更新。恢复时会将草稿中的改动应用到已保存的版本。可以撤销本次恢复。',
+    replace: '画布已有更新。恢复时会用草稿替换已保存的版本。可以撤销本次恢复。',
+    unavailable: '本地恢复不可用，关闭前请确认画布已保存。',
+  },
   agentFeedback: {
     destinationChanged: '画布或会话已变更，请返回原对话后继续。',
     modelsFailed: '模型列表加载失败。',

@@ -15,7 +15,9 @@ import type { Preferences } from './preferences';
 import { createUiPreferencesSync } from './uiPreferencesSync';
 import { createStore, useStore, type StoreApi } from 'zustand';
 import { hasConnectionContent, markConnectionChanges } from './canvasRegeneration';
-import { reconcileCanvas, rememberCanvasBase } from './reconcileCanvas';
+import { canvasPersistence } from './canvasPersistence';
+import type { CanvasDraft, DraftKey } from './canvasDrafts';
+import { rememberCanvasBase } from './reconcileCanvas';
 import { canvasSaves as standaloneSaves, createCanvasSaves } from './canvasSaves';
 import {
   isSessionSnapshotStale,
@@ -756,6 +758,7 @@ export function confirmCanvasLeave() {
 export interface AppState {
   canvasSaves: ReturnType<typeof createCanvasSaves>;
   confirmCanvasLeave: () => Promise<boolean>;
+  restoreCanvasDraft: (key: DraftKey, draft: CanvasDraft, expected: CanvasDocument) => boolean;
   uiEvents: EventTarget;
   preferences: Preferences;
   theme: ThemeMode;
@@ -1283,7 +1286,6 @@ function createAppStore(
   // Link an immutable local edit only to its own PUT response. A server conflict
   // may be recoverable for editing but must not silently retarget a pending turn.
   const acknowledged = new WeakMap<CanvasDocument, CanvasDocument>();
-  const rebased = new WeakMap<CanvasDocument, CanvasDocument>();
 
   const { hasUnsavedChanges } = canvasSaves;
   let pendingAccountChange: Promise<unknown> | undefined;
@@ -3398,53 +3400,7 @@ function createAppStore(
     void get().saveCanvas(projectId, canvasId, true);
   },
 
-  saveActiveCanvas: async (immediate = false) => {
-    const { activeProjectId, activeCanvasId } = get();
-    if (activeProjectId && activeCanvasId) await get().saveCanvas(activeProjectId, activeCanvasId, immediate);
-  },
-
-  saveCanvas: async (activeProjectId, activeCanvasId, immediate = false) => {
-    const key = canvasKey(activeProjectId, activeCanvasId);
-    const doc = get().canvases[key];
-    if (signal.aborted || !doc || deletingCanvases.has(key)) return;
-    let queued = doc;
-    canvasSaves.enqueue(key, async () => {
-      // An earlier PUT may have advanced the revision since enqueue. Read
-      // the latest snapshot only when this write reaches the head of the queue.
-      let sent = get().canvases[key];
-      // Never replay a failed write against a reloaded or replaced document.
-      if (sent !== queued && rebased.get(queued) !== sent) return;
-      queued = sent;
-      let saved: CanvasDocument;
-      try {
-        saved = await api.saveCanvas(activeProjectId, sent, clientSaveId);
-      } catch (error) {
-        if (!(error instanceof ApiError) || error.status !== 409 || !sent.revision) throw error;
-        const latest = await api.getCanvas(activeProjectId, activeCanvasId, AbortSignal.timeout(6000));
-        const current = get().canvases[key];
-        const merged = reconcileCanvas(current, latest);
-        rebased.set(current, merged);
-        set(state => ({ canvases: { ...state.canvases, [key]: merged } }));
-        // A newer queued write owns the merged snapshot. Otherwise retry once
-        // immediately, leaving further conflicts to the bounded backoff.
-        if (current !== sent) throw error;
-        queued = sent = merged;
-        saved = await api.saveCanvas(activeProjectId, sent, clientSaveId);
-      }
-      set(state => {
-        const current = state.canvases[key];
-        if (current === sent) {
-          if (queued === doc) acknowledged.set(doc, saved);
-          return { canvases: { ...state.canvases, [key]: saved } };
-        }
-        if (!current || saved === sent) return state;
-        const next = reconcileCanvas(current, saved, sent);
-        rebased.set(current, next);
-        return { canvases: { ...state.canvases, [key]: next } };
-      });
-    });
-    if (immediate) await canvasSaves.flush(key);
-  },
+  ...canvasPersistence({ get, set, signal, canvasSaves, clientSaveId, deletingCanvases, acknowledged, hosted: Boolean(host), canvasKey }),
 
   runNode: async (nodeId, overrides) => {
     const { activeProjectId, activeCanvasId } = get();

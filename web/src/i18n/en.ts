@@ -1,6 +1,18 @@
 import { openskydiveEn } from './openskydive.ts';
 
 export const en = {
+  canvasDraft: {
+    title: 'Recover unsaved changes?',
+    open: 'Review draft',
+    restore: 'Restore draft',
+    discard: 'Discard draft',
+    later: 'Later',
+    home: 'A local draft is available for this canvas.',
+    same: 'Restoring the draft will save your unsaved changes to this canvas.',
+    conflict: 'This canvas changed since the draft was created. Restoring applies your edits to the saved version. You can undo the recovery.',
+    replace: 'This canvas changed. Restoring replaces the saved version with your draft. You can undo the recovery.',
+    unavailable: 'Local recovery is unavailable. Check that the canvas is saved before closing.',
+  },
   agentFeedback: {
     destinationChanged: 'The canvas or session changed. Return to the original conversation to continue.',
     modelsFailed: 'Failed to load models.',

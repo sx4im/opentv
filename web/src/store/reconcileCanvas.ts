@@ -10,6 +10,10 @@ export function rememberCanvasBase(previous: CanvasDocument | undefined, current
   originals.set(current, base);
 }
 
+export function canvasBase(canvas: CanvasDocument) {
+  return originals.get(canvas);
+}
+
 function equal(a: unknown, b: unknown) {
   return a === b || JSON.stringify(a) === JSON.stringify(b);
 }

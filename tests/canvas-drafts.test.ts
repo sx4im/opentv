@@ -49,3 +49,16 @@ test('draft limits prioritize current content and nearest undo/redo, and reject 
   const trimmed = encodeDraft(doc, [{ nodes: [], edges: [{ id: large }] }], []);
   assert.deepEqual(decodeDraft(key, trimmed).past, []);
 });
+
+test('a conflicting recovery reapplies local changes without dropping server additions and can undo to disk', async t => {
+  const vite = await createTestViteModuleLoader(t);
+  const { recoverDraft } = await vite.ssrLoadModule('/src/store/canvasDrafts.ts');
+  const node = { id: 'old', type: 'text', data: { label: 'before' }, position: { x: 0, y: 0 } };
+  const base = { ...doc, nodes: [node] };
+  const latest = { ...base, revision: 'r2', nodes: [node, { ...node, id: 'new' }] };
+  const result = recoverDraft({ base, canvas: doc, past: [doc], future: [doc] }, latest);
+  assert.deepEqual(result.canvas.nodes.map((item: { id: string }) => item.id), ['new']);
+  assert.equal(result.canvas.revision, latest.revision);
+  assert.deepEqual(result.past, [{ nodes: latest.nodes, edges: latest.edges }]);
+  assert.deepEqual(result.future, []);
+});

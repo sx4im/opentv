@@ -8,6 +8,7 @@ import puppeteer, { type Browser, type BrowserContext, type LaunchOptions, type 
 // node:test runs each file in a fresh process. Keep the browser's home and
 // profile alive across fixture teardown, including after an unexpected disconnect.
 const baseEnv = { ...process.env };
+export const browserTestConfig = { executablePath: baseEnv.CHROME_PATH, screenshots: baseEnv.OPENTV_SCREENSHOTS, path: baseEnv.PATH };
 const homes = new Set<string>();
 const artifacts = process.env.OPENTV_TEST_ARTIFACTS;
 const captureAll = process.env.OPENTV_TEST_SCREENSHOTS === '1';

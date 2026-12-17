@@ -1,3 +1,4 @@
+import { reconcileCanvas } from './reconcileCanvas';
 import type { AccountStatus, CanvasDocument } from '@shared/types';
 import type { CanvasHistorySnapshot } from './useAppStore';
 
@@ -75,4 +76,111 @@ export function decodeDraft(key: DraftKey, payload: string): CanvasDraft | undef
     // fail-open: damaged local data must never block opening the saved canvas.
     return undefined;
   }
+}
+
+export function recoverDraft(draft: CanvasDraft, current: CanvasDocument) {
+  if (draft.canvas.revision === current.revision) return draft;
+  // A background job may have added outputs since the crash. Avoid replaying
+  // old undo entries across revisions. One Undo returns to the disk snapshot.
+  const canvas = draft.base ? reconcileCanvas(draft.canvas, current, draft.base) :
+    { ...draft.canvas, revision: current.revision };
+  return { canvas, past: [{ nodes: current.nodes, edges: current.edges }], future: [] };
+}
+
+const retention = 7 * 24 * 60 * 60 * 1000;
+const maxDrafts = 12;
+let connection: Promise<IDBDatabase> | undefined;
+
+async function database() {
+  return connection ??= new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open('opentv-canvas-drafts', 1);
+    request.onupgradeneeded = () => {
+      request.result.createObjectStore('drafts').createIndex('savedAt', 'savedAt');
+    };
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onversionchange = () => { connection = undefined; db.close(); };
+      db.onclose = () => { connection = undefined; };
+      resolve(db);
+    };
+  }).catch(error => {
+    connection = undefined;
+    throw error;
+  });
+}
+
+// Read only index keys during pruning, never load unrelated canvas content.
+function prune(store: IDBObjectStore, keep?: DraftKey[]) {
+  const cursor = store.index('savedAt').openKeyCursor(null, 'prev');
+  let count = 0;
+  cursor.onsuccess = () => {
+    const item = cursor.result;
+    if (!item) return;
+    if (Number(item.key) < Date.now() - retention || ++count > maxDrafts) store.delete(item.primaryKey);
+    else keep?.push(item.primaryKey as DraftKey);
+    item.continue();
+  };
+}
+
+async function transaction(run: (store: IDBObjectStore) => void) {
+  const db = await database();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction('drafts', 'readwrite', { durability: 'strict' });
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error);
+    run(tx.objectStore('drafts'));
+  });
+}
+
+export function removeDraft(key: DraftKey) {
+  return transaction(store => store.delete(key));
+}
+
+export async function readDraft(key: DraftKey) {
+  const db = await database();
+  const record = await new Promise<{ payload: string; savedAt: number } | undefined>((resolve, reject) => {
+    const request = db.transaction('drafts').objectStore('drafts').get(key);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  if (record && record.savedAt >= Date.now() - retention) return decodeDraft(key, record.payload);
+}
+
+const lockPrefix = 'opentv-canvas:';
+let writer: string | undefined;
+
+export async function availableDrafts(scope: string) {
+  const keys: DraftKey[] = [];
+  await transaction(store => prune(store, keys));
+  const locks = await navigator.locks?.query();
+  const live = new Set(locks?.held?.map(lock => lock.name));
+  return keys.filter(key => key[0] === scope && key[4] !== writer && !live.has(lockPrefix + key[4]));
+}
+
+// A writer owns its slot for the renderer lifetime. IDB serializes readwrite
+// transactions on the same store, including an ACK racing an earlier put.
+export function captureDraft(
+  key: DraftKey, draft: CanvasDraft, warn: () => void, recovered?: DraftKey,
+) {
+  if (!writer) {
+    writer = key[4];
+    void navigator.locks?.request(lockPrefix + writer, () => new Promise<void>(() => {})).catch(warn);
+  }
+  const retire = () => { void removeDraft(key).catch(warn); };
+  try {
+    const payload = encodeDraft(draft.canvas, draft.past, draft.future, draft.base);
+    if (payload) {
+      void transaction(store => {
+        store.put({ savedAt: Date.now(), payload }, key);
+        if (recovered) store.delete(recovered);
+        prune(store);
+      }).catch(warn);
+    } else {
+      warn();
+    }
+  } catch {
+    warn();
+  }
+  return retire;
 }
