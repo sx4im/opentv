@@ -33,6 +33,7 @@ export function LocalAgentsSection() {
   const userSettings = useAppStore((s) => s.userSettings);
   const activeProjectId = useAppStore((s) => s.activeProjectId);
   const refreshAgents = useAppStore((s) => s.refreshAgents);
+  const discoveryDisabled = useAppStore(s => s.runtimeConfig.killSwitches?.localAgentsAutoDetect === false);
   const inspectLocalAgent = useAppStore((s) => s.inspectLocalAgent);
   const cancelInspectLocalAgent = useAppStore((s) => s.cancelInspectLocalAgent);
   const addCustomAgent = useAppStore((s) => s.addCustomAgent);
@@ -102,9 +103,7 @@ export function LocalAgentsSection() {
         : '')
     : '';
 
-  const activeAgentModelItems = useMemo(() => {
-    return getAgentModelItems(activeAgent ?? undefined);
-  }, [activeAgent]);
+  const activeAgentModelItems = useMemo(() => getAgentModelItems(activeAgent ?? undefined), [activeAgent]);
 
   const filteredAgentModels = useMemo(() => {
     if (!activeAgent) return [];
@@ -144,6 +143,7 @@ export function LocalAgentsSection() {
     setRefreshing(true);
     try {
       await refreshAgents(true);
+      if (useAppStore.getState().runtimeConfig.killSwitches?.localAgentsAutoDetect === false) return;
       pushToast(probeCopy.toastRescanned, 'success');
     } finally {
       setRefreshing(false);
@@ -289,7 +289,7 @@ export function LocalAgentsSection() {
               type="button"
               variant="ghost"
               size="xs"
-              data-testid="local-agents-rescan-btn"
+              disabled={discoveryDisabled} data-testid="local-agents-rescan-btn"
               title={probeCopy.rescanTooltip}
               aria-label={probeCopy.rescanTooltip}
               icon={<RiRadarLine size={12} aria-hidden="true" />}
@@ -610,7 +610,7 @@ export function LocalAgentsSection() {
                       type="button"
                       variant="secondary"
                       size="sm"
-                      loading={refreshing}
+                      disabled={discoveryDisabled} loading={refreshing}
                       icon={refreshing ? undefined : <RiRadarLine size={13} aria-hidden="true" />}
                       onClick={() => void handleRefresh()}
                     >

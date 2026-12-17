@@ -350,6 +350,7 @@ test('desktop hides direct pricing before page load, renders notices as text, an
     else void req.abort();
   });
   await page.goto(url + '/pricing?lang=en', { waitUntil: 'domcontentloaded' });
+  const wake = () => page.evaluate(() => window.dispatchEvent(new Event('focus')));
   const notice = '[data-testid="runtime-notices"]';
   await page.waitForSelector(notice);
   await page.waitForSelector('[data-testid="not-found-page"]');
@@ -373,13 +374,13 @@ test('desktop hides direct pricing before page load, renders notices as text, an
   assert.equal(await page.$('[data-testid="nav-pricing"]'), null);
   assert.ok(!requests.some(p => p.includes('PricingPage') || p.includes('/api/pricing/')));
   f.advance(envelope(2, { featureFlags: {}, notices: [] }));
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await wake();
   await page.waitForSelector('.tv-pricing');
   assert.ok(await page.$('[data-testid="nav-pricing"]'));
   assert.equal(await page.$(notice), null);
   assert.equal(await page.$eval('.otv-app', el => getComputedStyle(el).getPropertyValue('--otv-notice-height')), '');
   f.advance(envelope(3));
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await wake();
   await page.waitForSelector(notice);
   await page.waitForSelector('[data-testid="not-found-page"]');
   assert.equal(await page.$('.tv-pricing'), null);
@@ -389,7 +390,7 @@ test('desktop hides direct pricing before page load, renders notices as text, an
   assert.equal(await page.$('[data-testid="academy-coming-soon"]'), null);
   assert.equal(await page.$eval(notice, el => el.textContent), payload.notices[0]!.zh);
   f.advance(envelope(4, { featureFlags: {}, notices: [] }));
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await wake();
   await page.waitForSelector('[data-testid="academy-coming-soon"]');
   await page.click('[data-testid="dismiss-banner"]');
   await page.waitForSelector('.otv-row1-start[data-window-inset]');
@@ -421,7 +422,7 @@ test('desktop hides direct pricing before page load, renders notices as text, an
   await page.evaluate(() => Object.defineProperty(document, 'hidden', { value: true, configurable: true }));
   f.advance(envelope(5, { killSwitches: { openSkydive: false }, notices: Array.from({ length: 3 }, () => ({ en: 'Maintenance '.repeat(20) })) }));
   await f.store.refresh();
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await wake();
   await page.waitForSelector(notice);
   assert.equal(await page.$('[data-testid="settings-opendesign-go-link"]'), null);
   assert.equal(await page.$(voiceNav), null);
@@ -448,6 +449,15 @@ test('desktop hides direct pricing before page load, renders notices as text, an
   await f.store.refresh();
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForSelector(voiceNav);
+  const rescan = '[data-testid="local-agents-rescan-btn"]';
+  await page.goto(url + '/settings/local?lang=en', { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector(rescan);
+  assert.equal(await page.$eval(rescan, el => (el as HTMLButtonElement).disabled), false);
+  f.advance(envelope(7, { killSwitches: { localAgentsAutoDetect: false, openSkydive: false } }));
+  await f.store.refresh();
+  await wake();
+  await page.waitForSelector(voiceNav, { hidden: true });
+  assert.equal(await page.$eval(rescan, el => (el as HTMLButtonElement).disabled), true);
 });
 
 test('signed kill switches are optional, bounded, sticky on failure and reversible', async t => {
