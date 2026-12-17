@@ -64,7 +64,7 @@ export function SettingsCenter() {
   const t = useI18n();
   const isZh = locale === 'zh-CN';
   const theme = useAppStore((s) => s.theme);
-  const section = useAppStore((s) => s.settingsSection);
+  const section = useAppStore(s => s.settingsSection === 'openskydive' && s.runtimeConfig.killSwitches?.openSkydive === false ? 'account' : s.settingsSection);
   const setSettingsSection = useAppStore((s) => s.setSettingsSection);
   const closeSettings = useAppStore((s) => s.closeSettings);
 

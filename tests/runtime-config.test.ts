@@ -399,10 +399,13 @@ test('desktop hides direct pricing before page load, renders notices as text, an
   await page.goto(url + '/settings/account?lang=en', { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('[data-testid="account-workspace-row"]');
   await page.waitForSelector('[data-testid="settings-opendesign-go-link"]');
-  f.advance(envelope(5, { notices: Array.from({ length: 3 }, () => ({ en: 'Maintenance '.repeat(20) })) }));
+  const voiceNav = '[data-testid="settings-nav-openskydive"]';
+  await page.waitForSelector(voiceNav);
+  f.advance(envelope(5, { killSwitches: { openSkydive: false }, notices: Array.from({ length: 3 }, () => ({ en: 'Maintenance '.repeat(20) })) }));
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await page.waitForSelector(notice);
   assert.equal(await page.$('[data-testid="settings-opendesign-go-link"]'), null);
+  assert.equal(await page.$(voiceNav), null);
   assert.equal(await page.evaluate(() => document.body.textContent?.includes('OpenDesign Go Console')), false);
   for (const width of [800, 1200]) {
     await page.setViewport({ width, height: 850 });
@@ -421,6 +424,10 @@ test('desktop hides direct pricing before page load, renders notices as text, an
     assert.equal(layout.height, layout.actual);
     assert.ok(layout.top > layout.bottom);
   }
+  f.advance(envelope(6));
+  await f.store.refresh();
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForSelector(voiceNav);
 });
 
 test('signed kill switches are optional, bounded, sticky on failure and reversible', async t => {
@@ -462,4 +469,73 @@ test('background poll reports verified changes and expiry even with no foregroun
   f.advance(new Error('offline'), 1);
   t.mock.timers.tick(60_000);
   assert.equal(sent.at(-1), undefined);
+});
+
+test('sidecar blocks disabled module entry points live but preserves cleanup and MCP access', async t => {
+  const f = await fixture(t);
+  const home = f.options.home;
+  const env = manageOpenDesignFixture(t, home);
+  env.setEnvironment({ HOME: home, USERPROFILE: home, OPENTV_HOME: home, OPENTV_TELEMETRY: '0' });
+  const studio = await createServer({
+    runtimeConfig: f.store, projectsDir: path.join(home, 'projects'), configPath: path.join(home, 'config.json'),
+    templatesPath: path.join(home, 'templates.json'), enableWatcher: false, writeRuntimeState: false,
+  });
+  env.trackStudio(studio);
+  await studio.listen(0, '127.0.0.1');
+  await f.store.refresh();
+  const post = (route: string, body = '{}') => studio.app.request('/api/' + route, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body,
+  });
+  const voice = () => post('voice-companion/local-models/cancel');
+  const h3 = () => post('local-h3/start', '{"port":-1}');
+  assert.equal((await h3()).status, 400);
+  f.advance(envelope(2, { killSwitches: { openSkydive: false, localAgentsAutoDetect: false, localH3Install: false } }));
+  await f.store.refresh();
+  for (const request of [
+    () => studio.app.request('/api/voice-companion/status'), () => post('voice-companion/system-action'),
+    () => studio.app.request('/api/agents'), () => studio.app.request('/api/agents?refresh=true'),
+    () => post('agents/nonexistent/inspect'), h3, () => post('local-h3/connect'),
+  ]) {
+    const result = await request();
+    assert.equal(result.status, 503);
+    assert.equal(result.headers.get('Cache-Control'), 'no-store');
+  }
+  assert.notEqual((await voice()).status, 503);
+  assert.equal((await post('local-h3/cancel')).status, 200);
+  assert.equal((await studio.app.request('/api/mcp/config')).status, 200);
+  const { startLocalH3 } = await import('../server/providers/h3-install.ts');
+  // MCP and the embedded agent share the same setup primitive and provider.
+  assert.throws(() => startLocalH3(studio.providers, { port: -1 }), /disabled/);
+  f.advance(envelope(3, { killSwitches: {} }));
+  await f.store.refresh();
+  assert.equal((await h3()).status, 400);
+  assert.equal((await studio.app.request('/api/voice-companion/status')).status, 200);
+});
+
+test('startup waits for the initial signed switches before touching detected MCP hosts', async t => {
+  const f = await fixture(t);
+  const home = f.options.home;
+  const env = manageOpenDesignFixture(t, home);
+  const { mkdir } = await import('node:fs/promises');
+  await mkdir(path.join(home, '.codex'));
+  const existing = '[mcp_servers.other]\nurl = "http://127.0.0.1:9999/mcp"\n';
+  const hostFile = path.join(home, '.codex', 'config.toml');
+  await writeFile(hostFile, existing);
+  env.setEnvironment({
+    HOME: home, USERPROFILE: home, OPENTV_HOME: home, OPENTV_TELEMETRY: '0', OPENTV_AUTO_CONNECT_MCP: '1',
+    CI: '', NODE_TEST_CONTEXT: '', NODE_ENV: '',
+  });
+  const response = Promise.withResolvers<Response>();
+  const runtimeConfig = new RuntimeConfigStore({ ...f.options, fetcher: () => response.promise });
+  const studio = await createServer({
+    runtimeConfig, projectsDir: path.join(home, 'projects'), configPath: path.join(home, 'config.json'),
+    templatesPath: path.join(home, 'templates.json'), enableWatcher: false, writeRuntimeState: true,
+  });
+  env.trackStudio(studio);
+  await studio.listen(0, '127.0.0.1');
+  response.resolve(Response.json(envelope(1, { killSwitches: { localAgentsAutoDetect: false } })));
+  await runtimeConfig.refresh();
+  const status = await studio.app.request('/api/mcp/config');
+  assert.deepEqual((await status.json()).newHosts, []);
+  assert.equal(await readFile(hostFile, 'utf8'), existing);
 });

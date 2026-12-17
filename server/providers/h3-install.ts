@@ -180,7 +180,15 @@ async function setup(
   log('Still waiting for FreeVideo. Rescan and connect once the service is ready.');
 }
 
+// The HTTP route, MCP tools and embedded agent share this provider instance.
+const installPolicies = new WeakMap<ProviderService, () => boolean>();
+
+export function setLocalH3InstallPolicy(providers: ProviderService, enabled: () => boolean) {
+  installPolicies.set(providers, enabled);
+}
+
 export function startLocalH3(providers: ProviderService, options: H3Options = {}) {
+  if (installPolicies.get(providers)?.() === false) throw new Error('Local H3 setup is temporarily disabled');
   if (!options || typeof options !== 'object' || Array.isArray(options)) throw new Error('Expected H3 options object');
   if (engines.has(providers)) {
     return { started: true, alreadyRunning: true, command: 'FreeVideo', logPath: logPath(), message: 'FreeVideo already launched' };

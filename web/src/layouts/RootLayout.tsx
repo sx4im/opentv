@@ -106,6 +106,7 @@ export function RootLayout() {
   const bundleDragDepthRef = useRef(0);
 
   const hosted = Boolean(use(PortalContainer));
+  const voiceEnabled = useAppStore(s => s.runtimeConfig.killSwitches?.openSkydive !== false);
   useRuntimeConfig(hosted);
   const hostChrome = !hosted && isHostChromeMode();
 
@@ -516,7 +517,7 @@ export function RootLayout() {
           <LazyUpdateReadyNotice update={updateReady} />
         </Suspense>
       )}
-      {!hosted && (
+      {!hosted && voiceEnabled && (
         <Suspense fallback={null}>
           <LazyVoiceCompanion />
         </Suspense>

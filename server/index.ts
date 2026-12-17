@@ -80,16 +80,14 @@ import type { RunConfirmation } from '../shared/run-review.ts';
 import { type ExpectedVideoSpecs, parseWorkflowScope } from '../shared/workflow-scope.ts';
 import { AgentRuntime, readSwitchedAgentModel, type SendAgentMessageInput } from './agents/runtime.ts';
 import { closeEventStreamOnAbort, emitEvent, eventBus } from './events.ts';
-import { installManagedCliShim, shouldSyncCliShimOnStartup } from './mcp/cli-shim.ts';
+import { syncStartupIntegrations } from './mcp/startup.ts';
 import { checkHttpMcpEndpoint, checkStdioMcpTransport, type StdioMcpTransportConfig } from './mcp/doctor.ts';
 import {
-  bootstrapDetectedMcpHosts,
   inspectMcpHostStatuses,
   McpSetupError,
   OPENTV_INSTALLER_APP_VERSION,
   resolveExternalNodeRuntime,
   setupMcpHost,
-  shouldAutoConnectMcpOnStartup,
   syncInstalledMcpHosts,
   uninstallMcpHost,
 } from './mcp/hosts.ts';
@@ -134,7 +132,7 @@ import { ProjectSchemaError } from './projects/schema.ts';
 import type { PrismTemplateCatalog, PrismTemplateCatalogOptions } from './projects/prism-templates.ts';
 import { TemplateStore } from './projects/templates.ts';
 import { ProjectWatcher } from './projects/watcher.ts';
-import { cancelLocalH3, getLocalH3LaunchStatus, startLocalH3, stopLocalH3 } from './providers/h3-install.ts';
+import { cancelLocalH3, getLocalH3LaunchStatus, setLocalH3InstallPolicy, startLocalH3, stopLocalH3 } from './providers/h3-install.ts';
 import { buildH3NcnnConnectMeta } from './providers/h3-ncnn.ts';
 import {
   DEFAULT_LOCAL_H3_URL,
@@ -360,6 +358,11 @@ export async function createServer(
     ? new ProviderService(options.configPath)
     : getProviderService();
 
+  const autoDetect = () => config().killSwitches?.localAgentsAutoDetect !== false;
+  const h3Enabled = () => config().killSwitches?.localH3Install !== false;
+  if (runtime) setLocalH3InstallPolicy(providers, h3Enabled);
+  const unavailable = (c: Context) => c.json({ error: 'Temporarily disabled' }, 503, { 'Cache-Control': 'no-store' });
+
   const tracker = new OpenTvTracker({
     configFilePath: providers.configPath,
     configDir: path.dirname(providers.configPath),
@@ -426,6 +429,7 @@ export async function createServer(
     });
   };
   const agentRuntime = new AgentRuntime({
+    autoDetect,
     projectStore: store,
     providers,
     executor,
@@ -2747,6 +2751,7 @@ export async function createServer(
   });
 
   api.post('/local-h3/connect', async (c) => {
+    if (!h3Enabled()) return unavailable(c);
     const body = (await c.req.json().catch(() => ({}))) as { baseUrl?: string; engine?: 'freevideo' | 'comfyui' | 'sglang' | 'h3c' | 'h3-ncnn'; roughMode?: number };
     const report = await runLocalH3Doctor(REPO_ROOT, { refresh: true });
     const engine = body.engine ?? report.activeEngine ?? (report.recommendedEngine !== 'cloud-fallback' ? report.recommendedEngine : 'freevideo');
@@ -2757,6 +2762,7 @@ export async function createServer(
     const baseUrl = engine === 'h3c'
       ? report.services.find((item) => item.engine === 'h3c')?.endpoint
       : ncnnMeta ? ncnnMeta.baseUrl : body.baseUrl?.trim() || report.activeEndpoint || DEFAULT_LOCAL_H3_URL;
+    if (!h3Enabled()) return unavailable(c);
     const provider = await providers.upsertProvider({
       id: 'local-minimax-h3', kind: 'local-video', name: 'Local MiniMax H3 (Free)', enabled: true, baseUrl,
       defaultVideoModel: 'local/minimax-h3-fl2va', defaultImageModel: 'local/minimax-h3-image', notes: ncnnMeta?.notes ?? `engine=${engine}`,
@@ -2765,6 +2771,7 @@ export async function createServer(
   });
 
   api.post('/local-h3/start', async (c) => {
+    if (!h3Enabled()) return unavailable(c);
     try {
       const raw = await c.req.text();
       return c.json(startLocalH3(providers, raw.trim() ? JSON.parse(raw) : {}));
@@ -2845,7 +2852,7 @@ export async function createServer(
   async function handleDiagnosticsExport(c: Context, clientPayload?: unknown) {
     const [media, agents, sculta, catalogStatus] = await Promise.all([
       getMediaToolStatus(),
-      discoverLocalAgents({ refresh: false }),
+      autoDetect() ? discoverLocalAgents({ refresh: false }) : [],
       import('./media/sculta.ts').then(m => m.getScultaStatus()).catch(() => null),
       templateStore.getCatalogStatus().catch(() => null),
     ]);
@@ -2913,12 +2920,14 @@ export async function createServer(
   }
 
   api.get('/agents', async (c) => {
+    if (!autoDetect()) return unavailable(c);
     const refresh = c.req.query('refresh') === 'true';
     const agents = await discoverLocalAgents({ refresh });
     return c.json({ agents: await Promise.all(agents.map(withSwitchedModel)) });
   });
 
   api.post('/agents/custom', async (c) => {
+    if (!autoDetect()) return unavailable(c);
     const body = (await c.req.json()) as LocalAgentInfo & {
       argsTemplate?: string[];
     };
@@ -2941,6 +2950,7 @@ export async function createServer(
   });
 
   api.post('/agents/:id/inspect', async (c) => {
+    if (!autoDetect()) return unavailable(c);
     const agent = await inspectLocalAgent(c.req.param('id'), { signal: c.req.raw.signal });
     return c.json({ agent: await withSwitchedModel(agent) });
   });
@@ -3652,7 +3662,13 @@ export async function createServer(
   app.route(standaloneApiPrefix, api);
   app.route(hostedApiPrefix, api);
   // Keep the transcribe handler after the API wildcard so the guard sees its registered route last.
-  app.route(standaloneApiPrefix + '/voice-companion', voiceCompanionRoutes(providers));
+  const voice = standaloneApiPrefix + '/voice-companion';
+  app.use(voice + '/*', async (c, next) => {
+    if (config().killSwitches?.openSkydive !== false ||
+        c.req.path === voice + '/local-models/cancel' || c.req.path === voice + '/local-models/stop') return next();
+    return unavailable(c);
+  });
+  app.route(voice, voiceCompanionRoutes(providers));
 
   const watchCreatedProject = async (projectId: string) => {
     if (options.enableWatcher !== false) {
@@ -3847,7 +3863,12 @@ export async function createServer(
       server.once('listening', onListening);
       server.listen(targetPort, targetHost);
     });
-    runtime?.start();
+    runtime?.start(snapshot => {
+      if (snapshot.killSwitches?.localH3Install === false) cancelLocalH3(providers);
+      if (snapshot.killSwitches?.openSkydive === false) {
+        void stopLocalModelProcesses().catch(() => console.warn('Could not stop local voice models'));
+      }
+    });
     if (shouldWriteRuntimeState) {
       const desktopAppPath = process.env.OPENTV_DESKTOP_APP_PATH?.trim() || undefined;
       await writeRuntimeState(
@@ -3866,47 +3887,13 @@ export async function createServer(
         },
         runtimeStatePath,
       ).catch(() => undefined);
-      const mcpStartupOptions = {
-        repoRoot: REPO_ROOT,
-        projectsDir: store.projectsRoot,
-        appVersion: OPENTV_INSTALLER_APP_VERSION,
-      };
-      startupMcpReady = (async () => {
-        if (shouldAutoConnectMcpOnStartup()) {
-          await bootstrapDetectedMcpHosts({
-            ...mcpStartupOptions,
-            endpoint: localMcpUrl(targetHost, actualPort),
-          }).then(result => {
-            newMcpHosts = result.connectedHosts;
-            failedMcpHosts = result.failedHosts ?? [];
-          }).catch((error) => {
-            console.warn(
-              '[opentv-mcp] Startup auto-connect skipped:',
-              error instanceof Error ? error.message : String(error),
-            );
-          });
-        }
-        await syncInstalledMcpHosts(mcpStartupOptions).then(result => {
-          failedMcpHosts.push(...result.failedHosts ?? []);
-        }).catch((error) => {
-          console.warn(
-            '[opentv-mcp] Startup host sync skipped:',
-            error instanceof Error ? error.message : String(error),
-          );
-        });
-        if (shouldSyncCliShimOnStartup({ repoRoot: REPO_ROOT })) {
-          await installManagedCliShim({
-            repoRoot: REPO_ROOT,
-            projectsDir: store.projectsRoot,
-            desktopAppPath,
-          }).catch((error) => {
-            console.warn(
-              '[opentv-cli] Startup CLI shim sync skipped:',
-              error instanceof Error ? error.message : String(error),
-            );
-          });
-        }
-      })();
+      startupMcpReady = syncStartupIntegrations({
+        repoRoot: REPO_ROOT, projectsDir: store.projectsRoot, appVersion: OPENTV_INSTALLER_APP_VERSION,
+        endpoint: localMcpUrl(targetHost, actualPort), desktopAppPath, runtime, autoDetect, signal: eventsShutdown.signal,
+      }).then(result => {
+        newMcpHosts = result.connected;
+        failedMcpHosts = result.failed;
+      });
     }
     if (desktopApp) void maintenance.start().catch(() => console.warn('Startup maintenance incomplete'));
     return { port: actualPort, url: currentBaseUrl };

@@ -78,6 +78,7 @@ interface SettingsNavRailProps {
 
 export function SettingsNavRail({ windowsUpdates, section, onSelectSection, onClose }: SettingsNavRailProps) {
   const locale = useAppStore((s) => s.locale);
+  const voiceEnabled = useAppStore(s => s.runtimeConfig.killSwitches?.openSkydive !== false);
   const t = useMemo(() => settingsNavFor(locale === 'zh-CN' ? 'zh-CN' : 'en-US', windowsUpdates),
     [locale, windowsUpdates]);
   const [navSearch, setNavSearch] = useState('');
@@ -85,8 +86,11 @@ export function SettingsNavRail({ windowsUpdates, section, onSelectSection, onCl
 
   const filteredGroups = useMemo(() => {
     const q = navSearch.trim().toLowerCase();
-    if (!q) return NAV_GROUPS;
-    return NAV_GROUPS.map((g) => {
+    const groups = voiceEnabled ? NAV_GROUPS : NAV_GROUPS.map(group => ({
+      ...group, items: group.items.filter(item => item.id !== 'openskydive'),
+    }));
+    if (!q) return groups;
+    return groups.map((g) => {
       const groupTitle = t.nav.groups[g.id].toLowerCase();
       if (groupTitle.includes(q)) return g;
       return {
@@ -98,7 +102,7 @@ export function SettingsNavRail({ windowsUpdates, section, onSelectSection, onCl
         }),
       };
     }).filter((g) => g.items.length > 0);
-  }, [navSearch, t]);
+  }, [navSearch, t, voiceEnabled]);
 
   const clearNavSearch = () => {
     setNavSearch('');

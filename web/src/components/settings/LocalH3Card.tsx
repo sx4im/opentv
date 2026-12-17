@@ -141,7 +141,8 @@ export function LocalH3Card() {
   const manualStart = !isNcnnSelected && report?.recommendedEngine === 'freevideo' &&
     (report.hardware.platform !== 'win32' || report.hardware.arch !== 'x64');
   const isReadyRunning = isRunning && !isLaunching && (!isNcnnSelected || Boolean(h3NcnnService?.running));
-  const canStart = (Boolean(report?.canRunLocally) || isNcnnSelected) && !manualStart && !isReadyRunning;
+  const setupEnabled = useAppStore(s => s.runtimeConfig.killSwitches?.localH3Install !== false);
+  const canStart = setupEnabled && (Boolean(report?.canRunLocally) || isNcnnSelected) && !manualStart && !isReadyRunning;
   const activeWeightService = isNcnnSelected ? h3NcnnService : h3cService;
   const canInstallWeights = canStart && (report?.recommendedEngine === 'h3c' || isNcnnSelected);
   const isEngineReadyMissingWeights = Boolean(
@@ -355,7 +356,7 @@ export function LocalH3Card() {
             </Button>
           )}
 
-          {report && isReadyRunning && (
+          {setupEnabled && report && isReadyRunning && (
             <Button
               type="button"
               variant={localProvider ? 'secondary' : 'primary'}

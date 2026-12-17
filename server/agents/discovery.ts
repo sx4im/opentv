@@ -2316,24 +2316,23 @@ export async function inspectLocalAgent(
   });
 }
 
-export async function resolveDiscoveredAgentBinary(agentId: string): Promise<string | null> {
+export async function resolveDiscoveredAgentBinary(agentId: string, autoDetect = true): Promise<string | null> {
   const resolvedId = resolveAgentIdAlias(agentId);
   const cachedHit = cachedAgents?.binMap.get(resolvedId);
-  if (cachedHit && cachedAgents && Date.now() - cachedAgents.fetchedAt < MEMORY_CACHE_TTL_MS) {
-    return cachedHit;
-  }
+  const fresh = cachedAgents && Date.now() - cachedAgents.fetchedAt < MEMORY_CACHE_TTL_MS;
+  if (cachedHit && fresh) return cachedHit;
   // Fast-path builtin CLI resolution (~1ms) instead of blocking the turn on a full 29-CLI scan.
   const builtinDef = getBuiltinAgentDef(resolvedId);
-  if (builtinDef) {
-    const direct = await resolveCliBinary(builtinDef.bin, builtinDef.binAliases).catch(() => null);
-    if (direct) {
-      if (cachedAgents) cachedAgents.binMap.set(resolvedId, direct);
-      return direct;
-    }
+  const direct = builtinDef && await resolveCliBinary(builtinDef.bin, builtinDef.binAliases).catch(() => null);
+  if (direct) {
+    cachedAgents?.binMap.set(resolvedId, direct);
+    return direct;
   }
-  if (!cachedAgents || Date.now() - cachedAgents.fetchedAt >= MEMORY_CACHE_TTL_MS) {
-    await discoverLocalAgents({ refresh: false });
+  if (!autoDetect) {
+    const custom = (await readCustomAgentsFromConfig()).find(agent => agent.id === resolvedId);
+    return custom ? resolveCliBinary(custom.bin) : null;
   }
+  if (!fresh) await discoverLocalAgents({ refresh: false });
   return cachedAgents?.binMap.get(resolvedId) ?? null;
 }
 
