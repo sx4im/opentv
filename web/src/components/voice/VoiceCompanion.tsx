@@ -2398,7 +2398,7 @@ export function VoiceCompanion() {
   const startStreamingAsr = useCallback(async (status: VoiceStatus, signal: AbortSignal) => {
     let socket: WebSocket | undefined;
     try {
-      const ws = await connectStreamingAsr(status.streamingAsrWsUrl);
+      const ws = await connectStreamingAsr(signal, status.streamingAsrWsUrl);
       socket = ws;
       const { stream, ctx, source, processor } = await openVoiceCapture(signal, ws);
       micDesiredRef.current = true;
@@ -2745,7 +2745,7 @@ export function VoiceCompanion() {
       processor.connect(ctx.destination);
     } catch {
       if (signal.aborted) return;
-      if (socket?.readyState === WebSocket.OPEN) {
+      if (socket && socket.readyState === WebSocket.OPEN) {
         socket.close();
         setMicNotice('microphone');
         return;

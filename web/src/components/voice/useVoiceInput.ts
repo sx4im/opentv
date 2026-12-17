@@ -70,6 +70,7 @@ export function useVoiceInput(engine: OpenSkydiveSttEngine, locale: string) {
 }
 
 export async function openVoiceCapture(signal: AbortSignal, socket?: WebSocket) {
+  if (signal.aborted) socket?.close();
   signal.throwIfAborted();
   // The browser can leave its permission prompt pending indefinitely.
   const closePendingSocket = () => socket?.close();
@@ -91,20 +92,26 @@ export async function openVoiceCapture(signal: AbortSignal, socket?: WebSocket) 
   }
 }
 
-export function connectStreamingAsr(wsUrl = 'ws://127.0.0.1:8082') {
+export function connectStreamingAsr(signal: AbortSignal, wsUrl = 'ws://127.0.0.1:8082') {
   return new Promise<WebSocket>((resolve, reject) => {
+    signal.throwIfAborted();
     const sock = new WebSocket(wsUrl);
-    const timer = window.setTimeout(() => {
-      sock.close();
-      reject(new Error('Streaming ASR WebSocket timeout'));
-    }, 1800);
-    sock.onopen = () => {
+    const cleanup = () => {
       window.clearTimeout(timer);
+      signal.removeEventListener('abort', cancel);
+      sock.onopen = sock.onerror = sock.onclose = null;
+    };
+    const cancel = () => {
+      cleanup();
+      sock.close();
+      reject(signal.reason ?? new Error('Streaming ASR WebSocket unavailable'));
+    };
+    const timer = window.setTimeout(cancel, 1800);
+    signal.addEventListener('abort', cancel, { once: true });
+    sock.onopen = () => {
+      cleanup();
       resolve(sock);
     };
-    sock.onerror = () => {
-      window.clearTimeout(timer);
-      reject(new Error('Streaming ASR WebSocket unreachable'));
-    };
+    sock.onerror = sock.onclose = cancel;
   });
 }
