@@ -224,3 +224,25 @@ test('ShipIt diagnostics only include categorized signals in the last 64 KiB', a
   const zip = await JSZip.loadAsync(data);
   assert.equal(await zip.file('logs/ShipIt_stderr.log')?.async('string'), 'permission');
 });
+
+test('enterprise proxy disconnects preserve a verified Mac download for the next retry', async () => {
+  const native = Object.assign(new EventEmitter(), { checkForUpdates() { this.emit('update-downloaded'); } });
+  for (const code of ['ERR_PROXY_CONNECTION_FAILED', 'ERR_INTERNET_DISCONNECTED', 'ERR_TUNNEL_CONNECTION_FAILED']) {
+    let downloads = 0;
+    let checks = 0;
+    const updater = Object.assign(new EventEmitter(), {
+      async checkForUpdates() {
+        if (++checks === 2) throw Object.assign(new Error(), { code });
+        if (this.autoDownload) downloads++;
+        return { isUpdateAvailable: true, updateInfo: { version: '0.1.4' }, downloadPromise: Promise.resolve() };
+      },
+    });
+    const updates = createDesktopUpdates({ packaged: true, platform: 'darwin', signed: async () => true,
+      load: async () => updater, nativeMacUpdater: native, showReady() {} });
+    await updates.check('startup');
+    assert.equal((await updates.prepareInstall()).status, 'offline');
+    assert.equal(updater.autoInstallOnAppQuit, false);
+    assert.equal((await updates.prepareInstall()).status, 'ready');
+    assert.equal(downloads, 1);
+  }
+});

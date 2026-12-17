@@ -2,11 +2,8 @@ import type { UpdateStatus } from '../../shared/update-status.ts';
 import type { MacLocation } from './macInstall.ts';
 import type { AppUpdater, Logger } from 'electron-updater';
 import { feedUrl, manualInstaller, requiresUpdate, trustedUpdateUrl, validPayload, type UpdateChannel } from './updatePolicy.ts';
-import { once } from 'node:events';
-import { execFile } from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { promisify } from 'node:util';
 
 import { classifyTrackingError } from '../../shared/tracking-config.ts';
 import type { UpdateErrorCategory, UpdateEvent, UpdateTrigger } from './updateTracking.ts';
@@ -22,7 +19,7 @@ export function updateErrorCategory(error: unknown): Extract<UpdateStatus, { fai
   if (/checksum|sha(?:2|256|512).*mismatch|digest mismatch/i.test(detail)) return 'checksum';
   if (/signature|code ?sign|not signed|unsigned|signed incorrectly/i.test(detail)) return 'signature';
   if (/\b(ENOSPC|EDQUOT|EACCES|EPERM|EROFS|EIO)\b|no space|disk full|out of space/i.test(detail)) return 'disk';
-  if (statusCode || /ECONN|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ENET|EHOST|net::ERR_|offline|http error|socket hang up/i.test(detail)) return 'network';
+  if (statusCode || /ECONN|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ENET|EHOST|ERR_(?:PROXY|INTERNET|TUNNEL|CONNECTION|NETWORK|NAME_NOT_RESOLVED)|net::ERR_|offline|http error|socket hang up/i.test(detail)) return 'network';
   return ['network', 'timeout'].includes(classifyTrackingError(error)) ? 'network' : 'other';
 }
 
@@ -149,20 +146,6 @@ function displayVersion(value: unknown): string | undefined {
   return /^v?\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?(?:\+[a-zA-Z0-9.-]+)?$/.test(value) ? value : undefined;
 }
 
-async function hasDeveloperId(): Promise<boolean> {
-  // Squirrel.Mac needs a real signature. Ad-hoc arm64 signatures do not count.
-  const bundle = path.resolve(process.execPath, '../../..');
-  const requirement = 'anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists';
-  try {
-    await promisify(execFile)('/usr/bin/codesign', [
-      '--verify', '--strict', '-R=' + requirement, bundle,
-    ], { timeout: 15000 });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 // isUpdateSupported runs before autoDownload. Only accept version-relative
 // artifacts from the packaged generic feed. electron-updater verifies SHA-512
 // and checks the NSIS signer against publisherName in app-update.yml.
@@ -179,23 +162,6 @@ function restrictDownloads(updater: Updater, platform: NodeJS.Platform, arch: No
     }
     return supported(info);
   };
-}
-
-async function verifyMacUpdate(native: UpdateOptions['nativeMacUpdater']) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 120_000);
-  try {
-    const { signal } = controller;
-    const outcome = Promise.race([
-      once(native, 'update-downloaded', { signal }).then(() => true),
-      once(native, 'update-not-available', { signal }).then(() => false),
-    ]);
-    const [verified] = await Promise.all([outcome, Promise.resolve().then(() => native.checkForUpdates!())]);
-    return verified;
-  } finally {
-    clearTimeout(timer);
-    controller.abort();
-  }
 }
 
 type UpdateNotice = 'move' | 'development' | 'unsupported' | 'current' | 'failed' | 'download' | 'open';
@@ -231,7 +197,7 @@ interface UpdateOptions {
 export function createDesktopUpdates({
   packaged, channel = 'stable', currentVersion = '', invalidated, changed, required, userData, promptRelease, openExternal, confirmRestart, restartAndInstall, notify,
   showReady, nativeMacUpdater, report, logger, macLocation, status, random = Math.random,
-  platform = process.platform, arch = process.arch, env = process.env, signed = hasDeveloperId,
+  platform = process.platform, arch = process.arch, env = process.env, signed = async () => (await import('./macInstall.ts')).hasDeveloperId(),
   load = async () => {
     const { autoUpdater } = (await import('electron-updater')).default;
     if (platform === 'win32' && !env.PORTABLE_EXECUTABLE_FILE && !env.PORTABLE_EXECUTABLE_DIR) {
@@ -312,7 +278,7 @@ export function createDesktopUpdates({
           reason = 'location';
           return { status: 'move' };
         }
-        if (!await verifyMacUpdate(nativeMacUpdater)) {
+        if (!await (await import('./macInstall.ts')).verifyMacUpdate(nativeMacUpdater)) {
           reason = 'withdrawn';
           return { status: 'withdrawn' };
         }

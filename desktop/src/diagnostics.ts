@@ -105,18 +105,9 @@ export async function createDesktopArchive(options: {
   }
   if (options.shipIt) {
     try {
-      // The tail can begin in the middle of a path or credential. Project
-      // it to known signals instead of attempting to scrub arbitrary prose.
       const data = await tail(options.shipIt, 64 * 1024);
-      const signals = data.toString('utf8').split('\n').flatMap(line => {
-        if (/permission denied|not permitted|EACCES/i.test(line)) return ['permission'];
-        if (/read.only|EROFS/i.test(line)) return ['read_only'];
-        if (/no space|ENOSPC/i.test(line)) return ['disk_full'];
-        if (/signature|code sign/i.test(line)) return ['signature'];
-        if (/installation succeeded/i.test(line)) return ['installed'];
-        if (/error|fail/i.test(line)) return ['failure'];
-        return [];
-      });
+      const { shipItSignals } = await import('./macInstall.ts');
+      const signals = shipItSignals(data.toString('utf8'));
       if (signals.length) zip.file('logs/ShipIt_stderr.log', signals.slice(-256).join('\n'));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') errors.push('shipit_unreadable');
