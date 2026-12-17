@@ -2,7 +2,7 @@ import { openskydiveEn } from './openskydive.ts';
 
 export const en = {
   canvasDraft: {
-    ambiguous: 'The last save was not confirmed. The canvas on disk also changed. Select OK to keep your edits where the versions differ, or Cancel to keep the changes on disk.',
+    ambiguous: 'The last save was not confirmed and the canvas on disk changed. Select OK to apply your edits, or Cancel to keep the disk version. After Cancel, Undo brings back your local version.',
     blocked: 'Save your current changes, then reopen the canvas to restore the draft.',
     confirmDiscard: 'Canvas save failed. Discard unsaved changes and leave? Cancel to stay and retry.',
     title: 'Recover unsaved changes?',

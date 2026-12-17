@@ -601,3 +601,31 @@ test('keeping disk after a lost addition response preserves a background output 
   assert.equal(await canvasSaves.flushAll(), true);
   assert.deepEqual(state.getActiveCanvas().nodes, [latest]);
 });
+
+test('choosing disk for an ambiguous deletion also keeps conflicting prompt edits and lets Undo recover local work', async t => {
+  const { useAppStore, api, canvasSaves, ApiError } = await loadCanvasStore(t);
+  const a = { id: 'deleted', type: 'text', data: {}, position: { x: 0, y: 0 } };
+  const b = { ...a, id: 'changed', data: { prompt: 'original' } };
+  const base = { projectId: 'p', id: 'a', name: 'Scene', revision: 'one', nodes: [a, b], edges: [] };
+  const local = [a, { ...b, data: { prompt: 'local' } }];
+  const remote = [{ ...b, data: { prompt: 'remote' } }];
+  useAppStore.setState({ activeProjectId: 'p', activeCanvasId: 'a', canvases: { 'p:a': base } });
+  const state = useAppStore.getState();
+  window.confirm = () => false;
+  let attempts = 0;
+  api.getCanvas = async () => ({ ...base, revision: 'two', nodes: remote });
+  api.saveCanvas = async (_: string, doc: CanvasDocument) => {
+    if (!attempts++) throw new TypeError('response lost');
+    if (doc.revision === base.revision) throw new ApiError('conflict', 409);
+    return doc;
+  };
+  state.setNodes([b], true, true);
+  assert.equal(await canvasSaves.flushAll(), false);
+  state.undo();
+  state.setNodes(local, true, true);
+  assert.equal(await canvasSaves.flushAll(), true);
+  assert.deepEqual(state.getActiveCanvas().nodes, remote);
+  state.undo();
+  assert.deepEqual(state.getActiveCanvas().nodes, local);
+  await canvasSaves.flushAll();
+});

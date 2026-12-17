@@ -291,3 +291,37 @@ test('an edit made during draft lookup explains why recovery was postponed and k
   const reopened = await open(route);
   await reopened.waitForSelector(button);
 });
+
+test('edits in a single unsaved cycle share the native discard marker', async t => {
+  const fixture = await fixtureForDraft(t);
+  if (!fixture) return;
+  const { open, route, selector, endpoint } = fixture;
+  const page = await open(route);
+  await page.waitForSelector(selector);
+  await page.setRequestInterception(true);
+  page.on('request', req => {
+    if (req.method() === 'PUT' && req.url() === endpoint) void req.abort();
+    else void req.continue();
+  });
+  const marker = async (nodes: number) => (await page.waitForFunction(async length => {
+    const db = await new Promise<IDBDatabase>(resolve => {
+      const request = indexedDB.open('opentv-canvas-drafts');
+      request.onsuccess = () => resolve(request.result);
+    });
+    const records = db.transaction('drafts').objectStore('drafts').getAll();
+    db.close();
+    return new Promise<string | false>(resolve => {
+      records.onsuccess = () => {
+        const item = records.result[0];
+        resolve(item && JSON.parse(item.payload).canvas.nodes.length === length && item.writeId);
+      };
+    });
+  }, {}, nodes)).jsonValue();
+  await page.locator(selector + ' .otv-node-eyebrow-title').click();
+  await page.keyboard.press('Delete');
+  const deletion = await marker(0);
+  await page.keyboard.down('Control');
+  await page.keyboard.press('z');
+  await page.keyboard.up('Control');
+  assert.equal(await marker(1), deletion);
+});

@@ -105,24 +105,35 @@ export async function rebaseConflict(
   const committed = prior.find(doc => doc.name === name && equal(doc.viewport, viewport) &&
     equal(doc.consistencyLock, consistencyLock) && equal(doc.nodes, nodes) && equal(doc.edges, edges));
   const independent = reconcileCanvas(current, latest);
-  let merged = independent;
+  let merged: CanvasDocument = independent;
   let keepHistory = false;
+  let useDisk = false;
   if (prior.length) {
     const retry = committed ? reconcileCanvas(current, latest, committed) : reconcileCanvas(current, latest, undefined, ...prior);
     if (equal(retry, independent) || confirmAmbiguousSave(get().locale)) {
       merged = retry;
       keepHistory = Boolean(committed);
+    } else {
+      // The user chose disk. Do not send another PUT, even for fields
+      // changed on both sides. Keep the complete local snapshot for Undo.
+      useDisk = true;
+      merged = latest;
     }
   }
+  const previous = useDisk ? current : latest;
   unacknowledged.delete(key);
   set(state => ({
     canvases: { ...state.canvases, [key]: merged },
     ...(!keepHistory && {
-      historyPast: { ...state.historyPast, [key]: [{ nodes, edges, fields: { name, viewport, consistencyLock } }] },
+      historyPast: { ...state.historyPast, [key]: [{
+        nodes: previous.nodes, edges: previous.edges,
+        fields: { name: previous.name, viewport: previous.viewport, consistencyLock: previous.consistencyLock },
+      }] },
       historyFuture: { ...state.historyFuture, [key]: [] },
       ...(state.getActiveCanvas() === current && { canUndo: true, canRedo: false }),
     }),
   }));
+  if (useDisk) return;
   rebase(current, merged);
   return merged;
 }

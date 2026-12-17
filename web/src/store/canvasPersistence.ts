@@ -141,7 +141,9 @@ export function canvasPersistence({
         if (!saved) {
           const { rebaseConflict } = await import('./reconcileCanvas');
           const { confirmAmbiguousSave } = await import('./discardCanvas');
-          queued = sent = await rebaseConflict({ get, set, key, unacknowledged, rebase }, sent, confirmAmbiguousSave, api.getCanvas);
+          const merged = await rebaseConflict({ get, set, key, unacknowledged, rebase }, sent, confirmAmbiguousSave, api.getCanvas);
+          if (!merged) return;
+          queued = sent = merged;
           saved = await put();
         }
         if (get().canvases[key] === sent) {

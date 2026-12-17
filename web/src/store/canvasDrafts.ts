@@ -155,7 +155,7 @@ export function removeDraft(key: DraftKey) {
 // Electron can tear down the renderer before a pagehide IDB deletion
 // commits. Remember only opaque write IDs synchronously, never user data.
 const discardedKey = 'discardedCanvasDrafts';
-const writeIds = new WeakMap<DraftKey, string>();
+const writeIds = new Map<string, string>();
 export function noteDiscard(id: string, preferences: Preferences = localPreferences()) {
   const ids = (preferences.get(discardedKey) ?? '').split(',').filter(Boolean);
   preferences.set(discardedKey, [...ids, id].slice(-maxDrafts).join(','));
@@ -257,9 +257,13 @@ export function captureDraft(
     warn();
     return;
   }
-  const writeId = writeIds.get(key) ?? crypto.randomUUID();
-  writeIds.set(key, writeId);
+  // Enqueue allocates fresh key arrays. Keep one marker until the whole
+  // pending cycle retires, including a previous durable but superseded write.
+  const slot = JSON.stringify(key);
+  const writeId = writeIds.get(slot) ?? crypto.randomUUID();
+  writeIds.set(slot, writeId);
   const retire = (departing?: boolean) => {
+    if (writeIds.get(slot) === writeId) writeIds.delete(slot);
     if (departing) {
       try { noteDiscard(writeId); } catch { warn(); }
     }
