@@ -287,7 +287,16 @@ shutdown = createShutdown(
     await stopThenRelaunch(() => recovery.stop(), () => relaunchAfterStop,
       () => diagnostics.logger.log('main', 'warn', 'relaunch_after_failed_sidecar_stop'));
   },
-  () => app.quit(),
+  automatic => {
+    if (automatic && (reopenRequested || pending.length)) {
+      // Native staging has committed. Honor a late Dock or canvas activation
+      // by letting Squirrel relaunch the matching version.
+      const last = pending.at(-1);
+      if (last && 'route' in last) saveRelaunchRoute(profile, automatic.target, last.route);
+      return automatic.updater.quitAndInstall(true, true);
+    }
+    app.quit();
+  },
   reason => {
     const t = strings();
     const detail = reason === 'move' ? t.move : reason === 'withdrawn' ? t.withdrawn : reason === 'offline' ? t.offline :

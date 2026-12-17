@@ -260,6 +260,51 @@ export function installTests({ nsisFixture, readyFixture, readyOffer, tick, desk
     }
   });
 
+  test('an explicit quit survives cancellation of automatic offline revalidation', async t => {
+    const f = await readyFixture(t, 'darwin', 'unsupported');
+    f.result.resolve(readyOffer);
+    await f.updates.check('startup');
+    const fresh = Promise.withResolvers();
+    f.updater.checkForUpdates = () => fresh.promise;
+    const closed = once(f.window, 'closed');
+    f.window.close();
+    await closed;
+    f.app.emit('window-all-closed');
+    await tick();
+    f.app.quit();
+    fresh.reject(new Error('offline'));
+    await tick();
+    await tick();
+    assert.equal(f.actions.filter(action => action === 'quit').length, 1);
+    assert.ok(!f.reports.some(e => e.type === 'install_started'));
+  });
+
+  test('a late activation after committing the Mac quit requests a native relaunch', async t => {
+    for (const project of [false, true]) {
+      const f = await readyFixture(t, 'darwin', 'unsupported');
+      f.result.resolve(readyOffer);
+      await f.updates.check('startup');
+      const native = Promise.withResolvers();
+      f.native.checkForUpdates = () => native.resolve();
+      const closed = once(f.window, 'closed');
+      f.window.close();
+      await closed;
+      f.app.emit('window-all-closed');
+      await native.promise;
+      assert.ok(f.actions.includes('stop'));
+      if (project) f.app.emit('second-instance', {}, ['exe', '--open-project', 'p3'], f.home);
+      else f.app.emit('activate');
+      f.native.emit('update-downloaded');
+      await tick();
+      assert.ok(f.actions.includes('restart'));
+      if (project) {
+        const startup = { previousHome: f.home, version: '0.1.1' };
+        const reopened = await desktopFixture(t, 'darwin', false, 'unsupported', {}, 'system', startup);
+        assert.ok(reopened.navigations.some(url => url.endsWith('/projects/p3/canvas')));
+      }
+    }
+  });
+
   test('update restart restores only the saved canvas path once and respects explicit CLI targets', async t => {
     for (const explicit of [false, true]) {
       const f = await readyFixture(t, 'darwin', 'unsupported');

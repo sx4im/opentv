@@ -43,14 +43,16 @@ type InstallPreparation =
   | { status: 'offline' | 'failed'; error: unknown };
 
 export function createShutdown(
-  stop: () => Promise<void>, quit: () => void, showInstallError: (reason?: InstallPreparation['status']) => void, tracking?: InstallTracking,
+  stop: () => Promise<void>, quit: (automatic?: ReturnType<InstallTracking['staged']>) => void, showInstallError: (reason?: InstallPreparation['status']) => void, tracking?: InstallTracking,
   prepareInstall?: (mode: 'quit' | 'restart', beforeNative?: QuitGuard) => Promise<InstallPreparation>,
 ) {
+  let quitRequested = false;
   let state: 'running' | 'stopping' | 'stopped' = 'running';
 
   async function shutdown(restart?: Updater, version?: string, canQuit?: QuitGuard) {
     if (state !== 'running') return;
     state = 'stopping';
+    quitRequested = false;
     const mode = restart ? 'restart' : 'quit';
     let failed = false;
     let prepared = !prepareInstall;
@@ -81,7 +83,7 @@ export function createShutdown(
           committed = true;
           return true;
         }));
-        if (canQuit && !committed) {
+        if (canQuit && !committed && !quitRequested) {
           state = 'running';
           return;
         }
@@ -115,6 +117,7 @@ export function createShutdown(
             type: 'install_finished', target: staged.target, mode: 'quit', ...failure(error),
           }));
         }
+        if (committed && staged) return quit(staged);
         return quit();
       }
 
@@ -133,6 +136,7 @@ export function createShutdown(
     beforeQuit(event: { preventDefault(): void }) {
       if (state === 'stopped') return;
       event.preventDefault();
+      if (state === 'stopping') quitRequested = true;
       void shutdown();
     },
     restartAndInstall: (updater: Updater, version: string) => shutdown(updater, version),
