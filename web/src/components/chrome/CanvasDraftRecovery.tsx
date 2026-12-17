@@ -5,7 +5,7 @@ import { use, useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { PortalContainer } from '../../productRoot';
 import { buildWorkspacePath } from '../../router/paths';
-import { availableDrafts, claimDraft, draftMatches, draftScope, readDraft, removeDraft, type CanvasDraft, type DraftKey } from '../../store/canvasDrafts';
+import { availableDrafts, claimDraft, draftMatches, draftScope, readDraft, discardOrphan, type CanvasDraft, type DraftKey } from '../../store/canvasDrafts';
 import { useAppStore } from '../../store/useAppStore';
 import { useI18n } from '../../store/useI18n';
 
@@ -86,7 +86,7 @@ export function CanvasDraftRecovery() {
               <Button type="button" variant="secondary" size="sm" onClick={dismiss}>{copy.later}</Button>
               {!home && (
                 <Button type="button" variant="ghost" size="sm" data-testid="canvas-draft-discard" onClick={() => {
-                  void removeDraft(key).catch(() => pushToast(copy.unavailable, 'error'));
+                  void discardOrphan(key).catch(() => pushToast(copy.unavailable, 'error'));
                   dismiss();
                 }}>{copy.discard}</Button>
               )}

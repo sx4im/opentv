@@ -231,6 +231,7 @@ test('pruning skips drafts held by another live renderer', async t => {
     for (let i = 0; i < 13; i++) {
       store.put({ savedAt: Date.now() - (13 - i) * 1000 }, ['local', '/other', 'other', String(i), i ? 'closed' : 'live']);
     }
+    store.put({ savedAt: Date.now() - 30_000 }, ['another-account', '/other', 'other', 'other', 'inactive']);
     await new Promise<void>(resolve => { tx.oncomplete = () => resolve(); });
     db.close();
   });
@@ -242,11 +243,12 @@ test('pruning skips drafts held by another live renderer', async t => {
       const request = indexedDB.open('opentv-canvas-drafts');
       request.onsuccess = () => resolve(request.result);
     });
-    const records = db.transaction('drafts').objectStore('drafts').count();
+    const records = db.transaction('drafts').objectStore('drafts').getAllKeys();
     db.close();
-    return new Promise<number>(resolve => { records.onsuccess = () => resolve(records.result); });
+    return new Promise<string[][]>(resolve => { records.onsuccess = () => resolve(records.result as string[][]); });
   });
-  assert.equal(count, 13);
+  assert.equal(count.filter(key => key[0] === 'local').length, 13);
+  assert.equal(count.filter(key => key[0] === 'another-account').length, 1);
 });
 
 test('an edit made during draft lookup explains why recovery was postponed and keeps the orphan', async t => {

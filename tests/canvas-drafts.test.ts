@@ -97,3 +97,24 @@ test('a failed PUT followed by an unrelated server edit retains locally added no
   assert.deepEqual(merged.nodes, [a, b, c]);
   assert.deepEqual(merged.edges, [edge]);
 });
+
+test('a denied writer lock never publishes an unowned draft', async t => {
+  const vite = await createTestViteModuleLoader(t);
+  const { captureDraft } = await vite.ssrLoadModule('/src/store/canvasDrafts.ts');
+  let opens = 0;
+  let warnings = 0;
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {
+    locks: { query: async () => ({}), request: async () => { throw new Error('denied'); } },
+  } });
+  Object.assign(globalThis, { indexedDB: { open() { opens++; throw new Error('unexpected storage access'); } } });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'navigator', original);
+    else Reflect.deleteProperty(globalThis, 'navigator');
+    Reflect.deleteProperty(globalThis, 'indexedDB');
+  });
+  captureDraft(['local', '/films', doc.projectId, doc.id, 'writer'], { canvas: doc, past: [], future: [] }, () => warnings++);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(opens, 0);
+  assert.equal(warnings, 1);
+});

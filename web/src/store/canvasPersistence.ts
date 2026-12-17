@@ -2,7 +2,7 @@ import type { StoreApi } from 'zustand';
 import type { CanvasDocument } from '@shared/types';
 import { api, ApiError } from '../api/client';
 import type { AppState } from './useAppStore';
-import { captureDraft, draftMatches, draftScope, recoverDraft, type DraftKey } from './canvasDrafts';
+import { captureDraft, draftMatches, draftScope, draftWriter, recoverDraft, type DraftKey } from './canvasDrafts';
 import { canvasBase, rememberCanvasBase } from './canvasBase';
 
 declare const __OPENTV_MOUNTED__: boolean;
@@ -96,7 +96,7 @@ export function canvasPersistence({
       const root = scope && get().projects.find(project => project.id === activeProjectId)?.rootDir;
       if (!mounted && !hosted && !root && get().bootstrapped) warnDraft();
       const retireDraft = scope && root && doc.projectId === activeProjectId && doc.id === activeCanvasId
-        ? persist(doc, [scope, root, activeProjectId, activeCanvasId, clientSaveId])
+        ? persist(doc, [scope, root, activeProjectId, activeCanvasId, draftWriter()])
         : undefined;
       let queued = doc;
       canvasSaves.enqueue(key, async () => {

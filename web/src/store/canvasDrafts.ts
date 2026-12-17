@@ -129,8 +129,9 @@ function prune(store: IDBObjectStore, eligible: (key: DraftKey) => boolean, keep
     const item = cursor.result;
     if (!item) return;
     const key = item.primaryKey as DraftKey;
-    if (eligible(key)) {
-      if (Number(item.key) < Date.now() - retention || ++count > maxDrafts) store.delete(key);
+    if (Number(item.key) < Date.now() - retention) store.delete(key);
+    else if (eligible(key)) {
+      if (++count > maxDrafts) store.delete(key);
       else keep?.push(key);
     }
     item.continue();
@@ -180,19 +181,54 @@ export async function readDraft(key: DraftKey) {
 
 const lockPrefix = 'opentv-canvas:';
 let writer: string | undefined;
+let ownership: Promise<void> | undefined;
+
+export function draftWriter() {
+  return writer ??= crypto.randomUUID();
+}
+
+function ownWriter() {
+  return ownership ??= new Promise<void>((resolve, reject) => {
+    void navigator.locks.request(lockPrefix + draftWriter(), () => {
+      resolve();
+      return new Promise<void>(() => {});
+    }).catch(reject);
+  });
+}
 
 export async function availableDrafts(scope: string, locks: LockManager | null = navigator.locks) {
   if (!locks?.query) return [];
   const keys: DraftKey[] = [];
+  // A writer acquires its lock before publishing. Inspect only writers
+  // already present when we query locks, never a newly opened tab.
+  const db = await database();
+  const candidates = await new Promise<Set<string>>((resolve, reject) => {
+    const request = db.transaction('drafts').objectStore('drafts').getAllKeys();
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => resolve(new Set((request.result as DraftKey[]).map(key => key[4])));
+  });
   const live = new Set((await locks.query()).held?.map(lock => lock.name));
-  await transaction(store => prune(store, key => key[4] !== writer && !live.has(lockPrefix + key[4]), keys));
-  return keys.filter(key => key[0] === scope);
+  await transaction(store => prune(store, key => key[0] === scope && candidates.has(key[4]) &&
+    key[4] !== writer && !live.has(lockPrefix + key[4]), keys));
+  return keys;
 }
 
 // Serialize recovery with other tabs' restore and discard decisions. Keep the
 // orphan intact on a stale navigation. Transfer it to the new writer in the
 // same transaction so a crash before the next capture cannot lose the edit.
+export function discardOrphan(key: DraftKey) {
+  return navigator.locks.request(lockPrefix + key[4], { ifAvailable: true }, async lock => {
+    if (lock) await removeDraft(key);
+  });
+}
+
 export async function claimDraft(key: DraftKey, apply: (draft: CanvasDraft) => boolean) {
+  await ownWriter();
+  return navigator.locks.request(lockPrefix + key[4], { ifAvailable: true }, lock =>
+    lock ? transferDraft(key, apply) : false);
+}
+
+async function transferDraft(key: DraftKey, apply: (draft: CanvasDraft) => boolean) {
   let consumed = false;
   await transaction(store => {
     const request = store.get(key);
@@ -221,25 +257,21 @@ export function captureDraft(
     warn();
     return;
   }
-  if (!writer) {
-    writer = key[4];
-    void navigator.locks?.request(lockPrefix + writer, () => new Promise<void>(() => {})).catch(warn);
-  }
   const writeId = writeIds.get(key) ?? crypto.randomUUID();
   writeIds.set(key, writeId);
   const retire = (departing?: boolean) => {
     if (departing) {
       try { noteDiscard(writeId); } catch { warn(); }
     }
-    void removeDraft(key).catch(warn);
+    void ownWriter().then(() => removeDraft(key)).catch(warn);
   };
   try {
     const payload = encodeDraft(draft.canvas, draft.past, draft.future, draft.base);
     if (payload) {
-      void transaction(store => {
+      void ownWriter().then(() => transaction(store => {
         store.put({ savedAt: Date.now(), payload, writeId }, key);
         prune(store, slot => slot[4] === key[4]);
-      }).catch(warn);
+      })).catch(warn);
     } else {
       warn();
     }
