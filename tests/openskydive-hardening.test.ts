@@ -446,3 +446,25 @@ test('startup allows a valid cold inference longer than the health check budget'
     probeVoiceService('http://localhost', kind as 'sensevoice' | 'whisper', slow, true)));
   assert.deepEqual(results, [true, true]);
 });
+
+test('an ASR service can redirect a POST to its trailing-slash route without losing the WAV', async t => {
+  const { createServer } = await import('node:http');
+  const { once } = await import('node:events');
+  const { probeVoiceService } = await import('../server/voice-readiness.ts');
+  const calls: string[] = [];
+  const server = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk);
+    calls.push(`${req.method} ${req.url} ${Buffer.concat(chunks).toString('ascii', 0, 4)}`);
+    if (req.url === '/asr') res.writeHead(307, { location: '/asr/' }).end();
+    else res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ text: '' }));
+  });
+  server.listen(0, '127.0.0.1');
+  t.after(() => { server.close(); });
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  const url = `http://127.0.0.1:${address.port}/asr`;
+  assert.equal(await probeVoiceService(url, 'sensevoice', realFetch, true), true);
+  assert.deepEqual(calls, ['POST /asr RIFF', 'POST /asr/ RIFF']);
+});
