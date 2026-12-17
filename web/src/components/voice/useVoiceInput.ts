@@ -46,7 +46,7 @@ export function useVoiceInput(engine: OpenSkydiveSttEngine, locale: string) {
     micStartRef.current = controller;
     setMicNotice('checking');
     try {
-      const response = await voiceApi.getVoiceCompanionStatus(locale, signal);
+      const response = await voiceApi.getVoiceCompanionStatus(locale, signal, 'start');
       const status: VoiceStatus | null = response.ok ? await response.json() : null;
       if (signal.aborted) return;
       if (!status) {

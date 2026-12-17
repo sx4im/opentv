@@ -1156,26 +1156,35 @@ async function planTurnWithCloudRouter(input: {
   };
 }
 
-async function probeVoiceService(endpoint: string, kind: 'transcription' | 'stream' | 'health', request: typeof fetch) {
+async function probeVoiceService(endpoint: string, kind: 'transcription' | 'stream' | 'health', request: typeof fetch, starting = false) {
   const signal = AbortSignal.timeout(800);
   const route = await request(kind === 'transcription' ? endpoint : `${endpoint}/`, { signal });
   // Upgrade-only WebSocket servers reject ordinary HTTP requests.
   if (kind === 'stream') return route.ok || route.status === 426;
   if (kind === 'health') return route.ok;
-  // A POST-only ASR route can exist without a landing page. Never send test audio.
+  const isHtml = (response: Response) => /text\/html|application\/xhtml/i.test(response.headers.get('content-type') ?? '');
+  // Some POST-only routers use 404 for unknown methods. On explicit start
+  // only, check for missing-input validation without sending audio or following redirects.
+  if (starting && route.status === 404) {
+    const check = await request(endpoint, { method: 'POST', signal, redirect: 'error' });
+    if (isHtml(check)) return false;
+    if ([400, 415, 422].includes(check.status)) return true;
+    return check.ok && typeof (await check.json())?.text === 'string';
+  }
   const allow = route.headers.get('allow');
-  return route.ok || (route.status === 405 && (!allow || /\bPOST\b/i.test(allow)));
+  return (route.ok && !isHtml(route)) || (route.status === 405 && (!allow || /\bPOST\b/i.test(allow)));
 }
 
 export function voiceCompanionRoutes(providers?: ProviderService): Hono {
   const routes = new Hono();
 
-  routes.get('/status', async (c) => {
+  routes.on(['GET', 'POST'], '/status', async (c) => {
+    const starting = c.req.method === 'POST';
     // One unavailable service must not delay or invalidate the other probes.
     const probes = await Promise.allSettled([
       probeVoiceService(STREAMING_ASR_URL, 'stream', fetch),
-      probeVoiceService(SENSEVOICE_URL, 'transcription', fetch),
-      probeVoiceService(WHISPER_URL, 'transcription', fetch),
+      probeVoiceService(SENSEVOICE_URL, 'transcription', fetch, starting),
+      probeVoiceService(WHISPER_URL, 'transcription', fetch, starting),
       probeVoiceService(LIVEKIT_EOU_URL, 'health', fetch),
       probeVoiceService(DEXTER_URL, 'health', fetch),
     ]);
