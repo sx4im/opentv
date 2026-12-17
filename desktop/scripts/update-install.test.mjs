@@ -214,6 +214,8 @@ export function installTests({ nsisFixture, readyFixture, readyOffer, tick, desk
   test('automatic Mac quit leaves the sidecar running when work starts during verification', async t => {
     for (const state of ['busy', 'unavailable']) {
       const f = await readyFixture(t, 'darwin', 'unsupported', { readiness: ['idle', state] });
+      const handoffs = [];
+      f.native.on('update-downloaded', () => handoffs.push([...f.actions]));
       f.result.resolve(readyOffer);
       await f.updates.check('startup');
       const closed = once(f.window, 'closed');
@@ -224,11 +226,37 @@ export function installTests({ nsisFixture, readyFixture, readyOffer, tick, desk
       await tick();
       assert.ok(!f.actions.includes('stop') && !f.actions.includes('quit'), state);
       assert.equal(f.updates.staged.updater.autoInstallOnAppQuit, false);
+      assert.equal(handoffs.length, 0);
       assert.ok(!f.reports.some(e => e.type === 'install_started'));
       f.app.emit('window-all-closed');
       await tick();
       await tick();
       assert.ok(f.actions.includes('quit'));
+      assert.equal(handoffs.length, 1);
+      assert.ok(handoffs[0].includes('stop'));
+    }
+  });
+
+  test('a Dock or project activation during automatic revalidation cancels before Squirrel and reopens', async t => {
+    for (const project of [false, true]) {
+      const f = await readyFixture(t, 'darwin', 'unsupported');
+      f.result.resolve(readyOffer);
+      await f.updates.check('startup');
+      const fresh = Promise.withResolvers();
+      f.updater.checkForUpdates = () => fresh.promise;
+      const closed = once(f.window, 'closed');
+      f.window.close();
+      await closed;
+      f.app.emit('window-all-closed');
+      await tick();
+      if (project) f.app.emit('second-instance', {}, ['exe', '--open-project', 'p2'], f.home);
+      else f.app.emit('activate');
+      fresh.resolve(readyOffer);
+      await tick();
+      await tick();
+      assert.ok(!f.actions.includes('stop') && !f.actions.includes('quit'));
+      assert.equal(f.splashes.length, 2);
+      if (project) assert.ok(f.navigations.some(url => url.endsWith('/projects/p2/canvas')));
     }
   });
 

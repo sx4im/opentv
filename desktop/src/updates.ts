@@ -36,22 +36,25 @@ interface InstallTracking {
   staged: () => { updater: Updater; target: string } | undefined;
 }
 
+type QuitGuard = () => Promise<boolean>;
+
 type InstallPreparation =
-  | { status: 'ready' | 'withdrawn' | 'move' }
+  | { status: 'ready' | 'withdrawn' | 'move' | 'cancelled' }
   | { status: 'offline' | 'failed'; error: unknown };
 
 export function createShutdown(
   stop: () => Promise<void>, quit: () => void, showInstallError: (reason?: InstallPreparation['status']) => void, tracking?: InstallTracking,
-  prepareInstall?: (mode: 'quit' | 'restart') => Promise<InstallPreparation>,
+  prepareInstall?: (mode: 'quit' | 'restart', beforeNative?: QuitGuard) => Promise<InstallPreparation>,
 ) {
   let state: 'running' | 'stopping' | 'stopped' = 'running';
 
-  async function shutdown(restart?: Updater, version?: string, canQuit?: (prepared: boolean) => Promise<boolean>) {
+  async function shutdown(restart?: Updater, version?: string, canQuit?: QuitGuard) {
     if (state !== 'running') return;
     state = 'stopping';
     const mode = restart ? 'restart' : 'quit';
     let failed = false;
     let prepared = !prepareInstall;
+    let committed = false;
     const fail = async (error: unknown) => {
       if (failed) return;
       failed = true;
@@ -69,7 +72,19 @@ export function createShutdown(
     try {
       if (prepareInstall) {
         const target = version ?? tracking?.staged()?.target;
-        const result = await prepareInstall(mode);
+        // Squirrel cannot undo a native handoff. For automatic Mac quits,
+        // check for new work after the feed refresh and stop the service
+        // before native verification can stage a ZIP.
+        const result = await prepareInstall(mode, canQuit && (async () => {
+          if (!await canQuit()) return false;
+          await stop();
+          committed = true;
+          return true;
+        }));
+        if (canQuit && !committed) {
+          state = 'running';
+          return;
+        }
         prepared = result.status === 'ready';
         if (!prepared) {
           if (target && 'error' in result && (restart || result.status !== 'offline')) {
@@ -83,13 +98,7 @@ export function createShutdown(
           }
         }
       }
-      // Native Mac verification may take minutes. An external agent can
-      // start work after the last window closes but before we stop the sidecar.
-      if (canQuit && !await canQuit(prepared)) {
-        state = 'running';
-        return;
-      }
-      await stop();
+      if (!committed) await stop();
       // A download can finish during shutdown. Use the pinned version, never
       // the metadata from a later scheduled check.
       const staged = restart || !prepared ? undefined : tracking?.staged();
@@ -120,7 +129,7 @@ export function createShutdown(
 
   return {
     get active() { return state !== 'running'; },
-    quit: (canQuit?: (prepared: boolean) => Promise<boolean>) => shutdown(undefined, undefined, canQuit),
+    quit: (canQuit?: QuitGuard) => shutdown(undefined, undefined, canQuit),
     beforeQuit(event: { preventDefault(): void }) {
       if (state === 'stopped') return;
       event.preventDefault();
@@ -204,10 +213,11 @@ export function createDesktopUpdates({
   // Never hand a ZIP to ShipIt until shutdown. Once Squirrel has staged it,
   // changing autoInstallOnAppQuit cannot withdraw it. NSIS consults this flag
   // from its quit hook, so disarm it while refreshing the feed.
-  async function prepareInstall(mode: 'quit' | 'restart' = 'restart'): Promise<InstallPreparation> {
+  async function prepareInstall(mode: 'quit' | 'restart' = 'restart', beforeNative?: QuitGuard): Promise<InstallPreparation> {
     closing = true;
     const ready = updater;
     let armed = false;
+    let cancelled = false;
     let offline = false;
     let reason: 'withdrawn' | 'location' | 'offline' | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -236,7 +246,12 @@ export function createDesktopUpdates({
           reason = 'location';
           return { status: 'move' };
         }
-        if (!await (await import('./macInstall.ts')).verifyMacUpdate(nativeMacUpdater)) {
+        const { verifyMacUpdate } = await import('./macInstall.ts');
+        if (beforeNative && !await beforeNative()) {
+          cancelled = true;
+          return { status: 'cancelled' };
+        }
+        if (!await verifyMacUpdate(nativeMacUpdater)) {
           reason = 'withdrawn';
           return { status: 'withdrawn' };
         }
@@ -251,9 +266,9 @@ export function createDesktopUpdates({
     } finally {
       clearTimeout(timer);
       if (!armed) {
-        if (mode === 'restart') closing = false;
+        if (mode === 'restart' || beforeNative) closing = false;
         if (reason) report?.({ type: 'install_skipped', target: downloaded, reason });
-        if (downloaded && !offline) invalidate();
+        if (downloaded && !offline && !cancelled) invalidate();
       }
     }
   }
@@ -495,10 +510,6 @@ export function createDesktopUpdates({
 
   return {
     check, start, prepareInstall, prepareRelaunch,
-    cancelQuit() {
-      if (updater) updater.autoInstallOnAppQuit = false;
-      closing = false;
-    },
     get mandatory() { return Boolean(mandatoryTarget); },
     get manual() { return manual; },
     get staged() {

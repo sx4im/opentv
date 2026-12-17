@@ -305,7 +305,7 @@ shutdown = createShutdown(
     flush: () => updateTracking?.flush(),
     staged: () => relaunchAfterStop ? undefined : updates?.staged,
   },
-  prepareInstallUnlessRelaunching(() => Boolean(relaunchAfterStop), () => updates),
+  async (mode, beforeNative) => updates ? updates.prepareInstall(mode, beforeNative) : { status: 'withdrawn' },
 );
 
 // open() joins this supervised launch and handles any failure with the window.
@@ -873,24 +873,27 @@ app.on('second-instance', (_event, argv, cwd, data) => {
   else if (app.isReady() && !shutdown.active) void openMainWindow();
 });
 
+let reopenRequested = false;
 app.on('window-all-closed', () => {
   if (platform !== 'darwin') {
     app.quit();
   } else if (updates?.staged && !shutdown.active && !startupFailed) {
     const target = updates.staged.target;
-    void updateReadiness(sidecar.origin).then(state => {
-      if (state !== 'idle' || mainWindow || pending.length || updates.staged?.target !== target) return;
-      void shutdown.quit(async prepared => {
-        if (prepared && await updateReadiness(sidecar.origin) === 'idle' && !mainWindow && !pending.length) return true;
-        updates.cancelQuit();
-        return false;
-      });
+    void updateReadiness(sidecar.origin).then(async state => {
+      if (state !== 'idle' || shutdown.active || mainWindow || pending.length || updates.staged?.target !== target) return;
+      reopenRequested = false;
+      await shutdown.quit(async () => await updateReadiness(sidecar.origin) === 'idle' &&
+        !reopenRequested && !mainWindow && !pending.length);
+      if (!shutdown.active && (reopenRequested || pending.length)) void openMainWindow();
     });
   }
 });
 
 app.on('activate', () => {
-  if (shutdown.active) return;
+  if (shutdown.active) {
+    reopenRequested = true;
+    return;
+  }
   if (!mainWindow && app.isReady()) {
     void openMainWindow();
   } else if (mainWindow && !mainWindow.isDestroyed()) {
