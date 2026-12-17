@@ -356,3 +356,38 @@ test('a lost deletion response followed by Undo survives a live 409 retry', asyn
   assert.deepEqual(disk!.nodes, [node]);
   assert.equal(attempts, 3);
 });
+
+test('a lost response and a concurrent job preserve both Undo and the new output on retry', async t => {
+  const { useAppStore, api, canvasSaves, ApiError } = await loadCanvasStore(t);
+  const a = { id: 'restored', type: 'text', data: {}, position: { x: 0, y: 0 } };
+  const b = { ...a, id: 'job', data: { prompt: 'before', outputText: 'old' } };
+  const base = { projectId: 'p', id: 'a', name: 'Scene', revision: 'one', nodes: [a, b], edges: [] };
+  useAppStore.setState({ activeProjectId: 'p', activeCanvasId: 'a', canvases: { 'p:a': base } });
+  const state = useAppStore.getState();
+  state.setNodes([{ ...b, data: { ...b.data, prompt: 'temporary' } }], true, true);
+  const latest = { ...base, revision: 'two', nodes: [{ ...b, data: { prompt: 'temporary', outputText: 'new' } }] };
+  api.getCanvas = async () => latest;
+  let attempts = 0;
+  api.saveCanvas = async (_: string, doc: CanvasDocument) => {
+    if (!attempts++) throw new TypeError('connection reset after commit');
+    if (doc.revision !== latest.revision) throw new ApiError('conflict', 409);
+    return doc;
+  };
+  assert.equal(await canvasSaves.flushAll(), false);
+  state.undo();
+  assert.equal(await canvasSaves.flushAll(), true);
+  assert.deepEqual(state.getActiveCanvas().nodes, [a, { ...b, data: { prompt: 'before', outputText: 'new' } }]);
+});
+
+test('native page departure after a flush timeout marks the draft for discard before late PUT failure', async () => {
+  const saves = createCanvasSaves();
+  const put = Promise.withResolvers<void>();
+  let marked = false;
+  saves.enqueue('p:a', () => put.promise, departing => { if (departing) marked = true; });
+  const flush = saves.flushForNativeLeave();
+  saves.nativePageHide();
+  put.reject(new Error('timeout'));
+  await flush;
+  await saves.canLeave(() => true);
+  assert.ok(marked);
+});

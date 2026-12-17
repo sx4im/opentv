@@ -90,9 +90,9 @@ export function createCanvasSaves() {
   async function flushForNativeLeave() {
     if (mounted) return flushAll();
     nativeLeave.clear();
-    const saved = await flushAll();
-    if (!saved) for (const [key, save] of pending) nativeLeave.set(key, save.retireDraft);
-    return saved;
+    // The main process can time out before a PUT resolves.
+    for (const [key, save] of pending) nativeLeave.set(key, save.retireDraft);
+    return flushAll();
   }
 
   function nativePageHide() {

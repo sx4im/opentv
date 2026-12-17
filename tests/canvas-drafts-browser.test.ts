@@ -183,3 +183,27 @@ test('a lost PUT response cannot erase a later undo, and a second tab cannot rep
   assert.deepEqual(writes, []);
   assert.equal((await store.getCanvas(project.id, canvas.id)).nodes[0]?.id, node.id);
 });
+
+test('the discard prompt remains usable after losing the sidecar and its JS chunks', async t => {
+  const fixture = await fixtureForDraft(t);
+  if (!fixture) return;
+  const { open, route, selector } = fixture;
+  const page = await open(route);
+  await page.waitForSelector(selector);
+  await page.locator(selector + ' .otv-node-eyebrow-title').click();
+  await page.setOfflineMode(true);
+  await page.keyboard.press('Delete');
+  await page.waitForSelector('[data-testid="retry-canvas-save"]');
+  const prompt = Promise.withResolvers<string>();
+  page.on('dialog', dialog => {
+    prompt.resolve(dialog.message());
+    void dialog.dismiss();
+  });
+  const timer = setTimeout(() => prompt.reject(new Error('No offline discard prompt')), 5000);
+  try {
+    await page.locator('.otv-tab-pill.active .otv-tab-close').click();
+    assert.match(await prompt.promise, /Discard unsaved changes/);
+  } finally {
+    clearTimeout(timer);
+  }
+});
