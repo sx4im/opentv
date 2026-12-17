@@ -167,6 +167,7 @@ import {
   OpenTvTracker,
   type OpenTvTrackerOptions,
 } from './tracking.ts';
+import { observeConnection } from './connection-tracking.ts';
 import { injectTrackingRuntimeConfigIntoHtml } from '../shared/tracking-config.ts';
 import {
   injectUiPreferencesIntoHtml,
@@ -2944,7 +2945,8 @@ export async function createServer(
   });
 
   api.post('/agents/:id/inspect', async (c) => {
-    const agent = await inspectLocalAgent(c.req.param('id'), { signal: c.req.raw.signal });
+    const agent = await observeConnection(tracker, c.req.raw, 'inspect', () => inspectLocalAgent(c.req.param('id'), { signal: c.req.raw.signal }),
+      info => info.installed && info.auth !== 'missing' && !info.discoveryError);
     return c.json({ agent: await withSwitchedModel(agent) });
   });
 
@@ -3527,7 +3529,7 @@ export async function createServer(
       ? validateLoopbackMcpEndpoint(body.endpoint.trim())
       : defaultEndpoint;
     const nodeRuntime = resolveExternalNodeRuntime();
-    const [httpCheck, stdioCheck] = await Promise.all([
+    const [httpCheck, stdioCheck] = await observeConnection(tracker, c.req.raw, 'mcp_check', () => Promise.all([
       mode === 'stdio' ? Promise.resolve(null) : checkHttpMcpEndpoint(endpoint),
       mode === 'http'
         ? Promise.resolve(null)
@@ -3542,15 +3544,9 @@ export async function createServer(
               ...(options.configPath ? { OPENTV_CONFIG_PATH: options.configPath } : {}),
             },
           }),
-    ]);
+    ]), checks => checks.every(check => !check || check.ok));
     const ok = (httpCheck ? httpCheck.ok : true) && (stdioCheck ? stdioCheck.ok : true);
-    return c.json({
-      ok,
-      endpoint,
-      http: httpCheck,
-      stdio: stdioCheck,
-      checkedAt: new Date().toISOString(),
-    });
+    return c.json({ ok, endpoint, http: httpCheck, stdio: stdioCheck, checkedAt: new Date().toISOString() });
   });
 
   api.post('/mcp/setup', async (c) => {
@@ -3570,25 +3566,30 @@ export async function createServer(
     if (body.transport !== undefined && body.transport !== 'stdio' && body.transport !== 'http') {
       return c.json({ error: 'Invalid transport; expected "stdio" or "http"' }, 400);
     }
-    const result = await setupMcpHost({
-      host: body.host,
-      transport: body.transport ?? 'stdio',
-      endpoint: `${origin.replace(/\/+$/, '')}/mcp`,
-      repoRoot: REPO_ROOT,
-      projectsDir: store.projectsRoot,
-      installSkills: body.installSkills ?? true,
-      dryRun: body.dryRun ?? false,
-      force: body.force ?? false,
-      launcherOnly: body.launcherOnly ?? false,
-    });
-    let verification = null;
-    if (body.verify !== false && !result.dryRun) {
-      verification =
-        result.transport === 'http'
-          ? await checkHttpMcpEndpoint(result.endpoint)
-          : await probeStdio(result.transportConfig as any);
-    }
-    return c.json({ setup: result, verification });
+    const host = body.host;
+    const setup = async () => {
+      const result = await setupMcpHost({
+        host,
+        transport: body.transport ?? 'stdio',
+        endpoint: `${origin.replace(/\/+$/, '')}/mcp`,
+        repoRoot: REPO_ROOT,
+        projectsDir: store.projectsRoot,
+        installSkills: body.installSkills ?? true,
+        dryRun: body.dryRun ?? false,
+        force: body.force ?? false,
+        launcherOnly: body.launcherOnly ?? false,
+      });
+      let verification = null;
+      if (body.verify !== false && !result.dryRun) {
+        verification =
+          result.transport === 'http'
+            ? await checkHttpMcpEndpoint(result.endpoint)
+            : await probeStdio(result.transportConfig as any);
+      }
+      return { setup: result, verification };
+    };
+    return c.json(await observeConnection(tracker, c.req.raw, 'mcp_setup', setup,
+      result => body.dryRun ? undefined : result.setup.ok && (result.verification?.ok ?? true)));
   });
 
   api.post('/mcp/uninstall', async (c) => {
@@ -3624,11 +3625,9 @@ export async function createServer(
   });
 
   api.post('/mcp/sync', async (c) => {
-    const sync = await syncInstalledMcpHosts({
-      repoRoot: REPO_ROOT,
-      projectsDir: store.projectsRoot,
-      appVersion: OPENTV_INSTALLER_APP_VERSION,
-    });
+    const sync = await observeConnection(tracker, c.req.raw, 'mcp_sync', () => syncInstalledMcpHosts({
+      repoRoot: REPO_ROOT, projectsDir: store.projectsRoot, appVersion: OPENTV_INSTALLER_APP_VERSION,
+    }), result => result.failedHosts?.length ? false : result.synced || undefined);
     failedMcpHosts = sync.failedHosts ?? [];
     return c.json({ ok: true, sync });
   });
@@ -3876,17 +3875,14 @@ export async function createServer(
       };
       startupMcpReady = (async () => {
         if (shouldAutoConnectMcpOnStartup()) {
-          await bootstrapDetectedMcpHosts({
+          await observeConnection(tracker, undefined, 'auto_connect', () => bootstrapDetectedMcpHosts({
             ...mcpStartupOptions,
             endpoint: localMcpUrl(targetHost, actualPort),
-          }).then(result => {
+          }), value => value.failedHosts?.length ? false : value.connectedHosts.length ? true : undefined).then(result => {
             newMcpHosts = result.connectedHosts;
             failedMcpHosts = result.failedHosts ?? [];
           }).catch((error) => {
-            console.warn(
-              '[opentv-mcp] Startup auto-connect skipped:',
-              error instanceof Error ? error.message : String(error),
-            );
+            console.warn('[opentv-mcp] Startup auto-connect skipped:', error instanceof Error ? error.message : String(error));
           });
         }
         await syncInstalledMcpHosts(mcpStartupOptions).then(result => {

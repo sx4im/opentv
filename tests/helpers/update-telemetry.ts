@@ -33,3 +33,22 @@ it('uses bounded test versions and measures the interval between download and in
   launch('1.0.0-private').report({ type: 'install_skipped', target: '1.0.2-private', reason: 'withdrawn' });
   assert.doesNotMatch(JSON.stringify(events), /private/);
 });
+
+it('observes connection results without changing host responses or forwarding identifiers', async () => {
+  const { observeConnection } = await import('../../server/connection-tracking.ts');
+  const events: Record<string, unknown>[] = [];
+  const tracker = new OpenTvTracker({ spmA: null });
+  tracker.capture = (event, props, ctx) => events.push({ event, ...props, surface: ctx?.surface });
+  const request = new Request('http://localhost/', { headers: { 'X-OpenTV-Surface': 'desktop' } });
+  const result = { ok: false, message: 'private' };
+  const run = () => Promise.resolve(result);
+  assert.equal(await observeConnection(tracker, request, 'mcp_check', run, value => value.ok), result);
+  await assert.rejects(observeConnection(tracker, request, 'inspect', async () => {
+    throw new Error('private');
+  }, () => true), /private/);
+  await observeConnection(tracker, new Request(request, { headers: { DNT: '1' } }), 'mcp_setup', run, () => true);
+  await observeConnection(tracker, undefined, 'auto_connect', run, () => undefined);
+  assert.equal(events.length, 2);
+  assert.ok(events.every(e => e.event === 'agent_connect_finished' && e.surface === 'desktop' && e.outcome === 'failure'));
+  assert.doesNotMatch(JSON.stringify(events), /private/);
+});
