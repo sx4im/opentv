@@ -253,3 +253,22 @@ test('OPEND-7395 review: updateJob retains all active queued/running jobs beyond
   assert.equal(active.length, 34, 'all 34 active queued/running jobs must stay visible');
   assert.equal(finished.length, 30, 'finished history stays capped at 30');
 });
+
+test('only the latest successful save or an explicit discard retires its draft', async () => {
+  const saves = createCanvasSaves();
+  const cleared: string[] = [];
+  const first = Promise.withResolvers<void>();
+  saves.enqueue('p:a', () => first.promise, () => cleared.push('old'));
+  const saving = saves.flush('p:a');
+  saves.enqueue('p:a', async () => { throw new Error('offline'); }, () => cleared.push('pending'));
+  first.resolve();
+  await saving;
+  assert.deepEqual(cleared, []);
+  assert.equal(await saves.canLeave(() => false), false);
+  assert.deepEqual(cleared, []);
+  assert.equal(await saves.canLeave(() => true), true);
+  assert.deepEqual(cleared, ['pending']);
+  saves.enqueue('q:a', async () => {}, () => cleared.push('saved'));
+  await saves.flushAll();
+  assert.deepEqual(cleared, ['pending', 'saved']);
+});

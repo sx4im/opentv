@@ -2,6 +2,7 @@ import { getHost, nativeCanvasFlush } from '../host.ts';
 
 type Save = {
   write: () => Promise<unknown>;
+  retireDraft?: () => void;
   timer?: ReturnType<typeof setTimeout>;
   inFlight?: Promise<void>;
   failures: number;
@@ -35,6 +36,7 @@ export function createCanvasSaves() {
         return;
       }
       if (write !== save.write) continue;
+      save.retireDraft?.();
       pending.delete(key);
       notify();
       return;
@@ -48,9 +50,10 @@ export function createCanvasSaves() {
     return save.inFlight ??= drain(key, save);
   }
 
-  function enqueue(key: string, write: Save['write']) {
+  function enqueue(key: string, write: Save['write'], retireDraft?: Save['retireDraft']) {
     const save = pending.get(key) ?? { write, failures: 0 };
     save.write = write;
+    save.retireDraft = retireDraft;
     save.failures = 0;
     pending.set(key, save);
     if (!save.inFlight) schedule(key, save, 250);
@@ -68,7 +71,10 @@ export function createCanvasSaves() {
   async function canLeave(confirmDiscard: () => boolean) {
     if (await flushAll()) return true;
     if (!confirmDiscard()) return false;
-    for (const save of pending.values()) clearTimeout(save.timer);
+    for (const save of pending.values()) {
+      clearTimeout(save.timer);
+      save.retireDraft?.();
+    }
     pending.clear();
     notify();
     return true;

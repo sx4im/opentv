@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import type { AccountStatus, CanvasDocument } from '../shared/types.ts';
+import { createTestViteModuleLoader } from './helpers/vite-loader.ts';
+
+const doc: CanvasDocument = {
+  id: 'canvas-1', projectId: 'film', name: 'Scene', nodes: [], edges: [],
+  revision: 'r1', createdAt: '2025-01-01', updatedAt: '2025-01-01',
+};
+
+test('draft identity survives sidecar restart but excludes other accounts, workspaces, directories and canvases', async t => {
+  const vite = await createTestViteModuleLoader(t);
+  const { draftScope, draftMatches } = await vite.ssrLoadModule('/src/store/canvasDrafts.ts');
+  const account = { signedIn: true, userId: 'user', workspaceId: 'ws', accountScope: 'session' } as AccountStatus;
+  const scope = draftScope(account);
+  assert.ok(scope);
+  assert.equal(draftScope({ ...account, accountScope: 'next session' }), scope);
+  assert.notEqual(draftScope({ ...account, userId: 'other' }), scope);
+  assert.notEqual(draftScope({ ...account, workspaceId: 'other' }), scope);
+  assert.notEqual(draftScope({ signedIn: false }), scope);
+  assert.equal(draftScope(null), undefined);
+  assert.equal(draftScope({ signedIn: true }), undefined);
+  for (const root of ['/films/冬 夜', 'D:\\我的 项目\\film']) {
+    const key = [scope, root, doc.projectId, doc.id, 'writer'];
+    assert.ok(draftMatches(key, scope, root, doc));
+    assert.ok(!draftMatches(key, 'other', root, doc));
+    assert.ok(!draftMatches(key, scope, root + '2', doc));
+    assert.ok(!draftMatches(key, scope, root, { ...doc, projectId: 'other' }));
+    assert.ok(!draftMatches(key, scope, root, { ...doc, id: 'other' }));
+  }
+});
+
+test('draft limits prioritize current content and nearest undo/redo, and reject damaged or mismatched data', async t => {
+  const vite = await createTestViteModuleLoader(t);
+  const { encodeDraft, decodeDraft } = await vite.ssrLoadModule('/src/store/canvasDrafts.ts');
+  const history = Array.from({ length: 50 }, (_, i) => ({ nodes: [], edges: [{ id: String(i), source: 'a', target: 'b' }] }));
+  const key = ['local', '/films', doc.projectId, doc.id, 'writer'];
+  const payload = encodeDraft(doc, history, history);
+  const draft = decodeDraft(key, payload);
+  assert.equal(draft.past.at(-1).edges[0].id, '49');
+  assert.equal(draft.future[0].edges[0].id, '0');
+  assert.ok(draft.past.length < 50);
+  assert.deepEqual(draft.canvas, doc);
+  assert.equal(decodeDraft(key, 'broken'), undefined);
+  assert.equal(decodeDraft(key, payload.replace('"film"', '"other"')), undefined);
+  assert.equal(decodeDraft(key, payload.replace('"nodes":[]', '"nodes":[null]')), undefined);
+  const large = '冬'.repeat(3_000_000);
+  assert.equal(encodeDraft({ ...doc, name: large }, [], []), undefined);
+  const trimmed = encodeDraft(doc, [{ nodes: [], edges: [{ id: large }] }], []);
+  assert.deepEqual(decodeDraft(key, trimmed).past, []);
+});
