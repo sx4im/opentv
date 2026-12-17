@@ -31,6 +31,7 @@ export type Updater = Pick<AppUpdater, 'logger' | 'allowDowngrade' | 'autoDownlo
   'allowPrerelease' | 'isUpdateSupported' | 'setFeedURL' | 'once' | 'on' | 'checkForUpdates' | 'quitAndInstall'>;
 
 interface InstallTracking {
+  beforeRestart?: (version: string) => void;
   report: Report;
   flush: () => Promise<unknown> | undefined;
   staged: () => { updater: Updater; target: string } | undefined;
@@ -124,6 +125,7 @@ export function createShutdown(
       // Squirrel can report an error after quitAndInstall returns.
       restart.on('error', fail);
       // NSIS needs silent mode plus explicit relaunch. Squirrel ignores both arguments.
+      if (version) tracking?.beforeRestart?.(version);
       restart.quitAndInstall(true, true);
     } catch (error) {
       await fail(error);
@@ -381,7 +383,7 @@ export function createDesktopUpdates({
       status?.({ failure: updateErrorCategory(error) });
       report?.({ type: 'check_finished', ...check, ...failure(error) });
       if (mandatoryTarget) return enforce(mandatoryTarget, blocked);
-      return blocked ? 'move' : 'failed';
+      return 'failed';
     }
     const version = displayVersion(result?.updateInfo?.version);
     const checked = { type: 'check_finished', ...check, target: version } as const;
@@ -408,7 +410,9 @@ export function createDesktopUpdates({
       if (result?.isUpdateAvailable && version) {
         report?.({ type: 'install_skipped', target: version, reason: 'location', install_location: location });
       }
-      return mandatoryTarget ? enforce(mandatoryTarget, true) : 'move';
+      if (mandatoryTarget) return enforce(mandatoryTarget, true);
+      if (!result || (result.isUpdateAvailable && !version)) return 'failed';
+      return result.isUpdateAvailable ? 'move' : 'current';
     }
     if (downloaded) return mandatoryTarget ? enforce(mandatoryTarget) : manual ? offerRestart(updater, downloaded) : undefined;
     if (mandatoryTarget && !result?.isUpdateAvailable) return enforce(mandatoryTarget);

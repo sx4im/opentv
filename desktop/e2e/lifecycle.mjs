@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, realpath } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, mkdtemp, readFile, realpath } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
@@ -41,6 +41,15 @@ export async function verifyInstalledWindow(page, { version, projectsDir, window
 export async function tempDirectory(prefix, parent = tmpdir()) {
   // Node resolves symlinks in the packaged server path (e.g. macOS /var).
   return mkdtemp(join(await realpath(parent), prefix));
+}
+
+// The signed updater intentionally refuses a Mac app launched from tmpdir.
+// The caller enforces a disposable OS account before creating this workspace.
+export async function installationDirectory(platform = process.platform, home = homedir()) {
+  if (platform !== 'darwin') return tempDirectory('otv-');
+  const apps = join(home, 'Applications');
+  await mkdir(apps, { recursive: true });
+  return tempDirectory('otv-', apps);
 }
 
 export function mediaEnv(home, platform = process.platform, env = process.env) {

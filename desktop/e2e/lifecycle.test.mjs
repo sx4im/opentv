@@ -90,3 +90,13 @@ test('Windows driver handles empty hives, synchronous NSIS results and staged in
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stdout + result.stderr);
 });
+
+test('Mac lifecycle installs use unique directories in the disposable user Applications folder', async t => {
+  const { installationDirectory } = await import('./lifecycle.mjs');
+  const home = await workspace(t);
+  const first = await installationDirectory('darwin', home);
+  const second = await installationDirectory('darwin', home);
+  assert.notEqual(first, second);
+  assert.ok(first.startsWith(join(home, 'Applications', 'otv-')));
+  assert.ok(second.startsWith(join(home, 'Applications', 'otv-')));
+});

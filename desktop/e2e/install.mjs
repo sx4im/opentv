@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
-import { detach, json, readRuntime, tempDirectory, until, verifyInstalledWindow } from './lifecycle.mjs';
+import { detach, json, readRuntime, installationDirectory, until, verifyInstalledWindow } from './lifecycle.mjs';
 import { fileURLToPath } from 'node:url';
 import { launchPackaged } from './launch.mjs';
 import security from '../scripts/security.cjs';
@@ -17,7 +17,7 @@ export async function installation(installer, legacy = false) {
   assert.ok(win || process.platform === 'darwin');
   assert.equal(process.env.OPENTV_DISPOSABLE_USER, '1', 'Use an empty, disposable OS account');
   await mkdir(reports, { recursive: true });
-  const work = await tempDirectory('otv-');
+  const work = await installationDirectory();
   const root = join(work, '安装 测试', legacy ? 'OpenTV.app' : win ? 'OpenTV' : 'OpenDesign TV.app');
   const executable = win ? join(root, 'OpenTV.exe') : join(root, 'Contents/MacOS/OpenTV');
   function windows(action, pid, packagePath = installer) {

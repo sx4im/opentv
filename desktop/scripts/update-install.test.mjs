@@ -402,6 +402,24 @@ export function installTests({ nsisFixture, readyFixture, readyOffer, tick, desk
     assert.ok(reopened.navigations.some(url => url.endsWith('/plugins')));
   });
 
+  test('a project opened during manual restart takes priority over the old canvas', async t => {
+    const f = await readyFixture(t, 'darwin', 'unsupported');
+    f.event.sender.mainFrame.url = 'http://localhost/projects/old/canvas';
+    f.result.resolve(readyOffer);
+    await f.updates.check('startup');
+    const native = Promise.withResolvers();
+    f.native.checkForUpdates = () => native.resolve();
+    const restarting = f.bridge.updateReadyAction('restart', '0.1.1', 'settings');
+    await native.promise;
+    f.app.emit('second-instance', {}, ['exe', '--open-project', 'requested'], f.home);
+    f.native.emit('update-downloaded');
+    await restarting;
+    await tick();
+    const reopened = await desktopFixture(t, 'darwin', false, 'unsupported', {}, 'system',
+      { previousHome: f.home, version: '0.1.1' });
+    assert.ok(reopened.navigations.some(url => url.endsWith('/projects/requested/canvas')));
+  });
+
   test('update restart restores only the saved canvas path once and respects explicit CLI targets', async t => {
     for (const explicit of [false, true]) {
       const f = await readyFixture(t, 'darwin', 'unsupported');
@@ -520,17 +538,21 @@ test('an ineligible Mac still checks the mandatory floor without arming or downl
 });
 
 test('location skips count only available updates, never a current or unreachable feed', async () => {
+  const notices = [];
   const events = [];
   const updater = Object.assign(new EventEmitter(), {
     async checkForUpdates() { return { isUpdateAvailable: false, updateInfo: { version: '0.1.3' } }; },
   });
   const updates = createDesktopUpdates({
     packaged: true, platform: 'darwin', signed: async () => true, macLocation: async () => 'outside',
-    report: event => events.push(event), load: async () => updater,
+    report: event => events.push(event), load: async () => updater, notify: async notice => notices.push(notice),
   });
   await updates.check('scheduled');
+  await updates.check('manual');
   updater.checkForUpdates = async () => { throw new Error('offline'); };
   await updates.check('scheduled');
+  await updates.check('manual');
+  assert.deepEqual(notices, ['current', 'failed']);
   updater.checkForUpdates = async () => ({ isUpdateAvailable: true, updateInfo: { version: '0.1.4' } });
   await updates.check('scheduled');
   assert.deepEqual(events.filter(e => e.type === 'install_skipped'), [

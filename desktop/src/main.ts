@@ -302,12 +302,11 @@ shutdown = createShutdown(
     dialog.showErrorBox('OpenDesign TV', detail);
   },
   {
-    report(event) {
-      if (event.type === 'install_started' && event.mode === 'restart' && mainWindow && !mainWindow.isDestroyed()) {
-        const url = mainWindow.webContents.getURL();
-        if (isUiUrl(url, sidecarAppUrl)) relaunch?.save(profile, event.target, new URL(url).pathname);
-      }
-      updateTracking?.report(event);
+    report: event => updateTracking?.report(event),
+    beforeRestart(target) {
+      if (pending.length) return relaunch?.save(profile, target, pending);
+      const url = mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents.getURL();
+      if (url && isUiUrl(url, sidecarAppUrl)) relaunch?.save(profile, target, new URL(url).pathname);
     },
     flush: () => updateTracking?.flush(),
     staged: () => relaunchAfterStop ? undefined : updates?.staged,
