@@ -156,6 +156,7 @@ export function removeDraft(key: DraftKey) {
 // commits. Remember only opaque write IDs synchronously, never user data.
 const discardedKey = 'discardedCanvasDrafts';
 interface PendingDraft {
+  key: DraftKey;
   writeId: string;
   latest?: CanvasDraft;
   writing: boolean;
@@ -223,7 +224,8 @@ export async function availableDrafts(scope: string, locks: LockManager | null =
 // same transaction so a crash before the next capture cannot lose the edit.
 export function discardOrphan(key: DraftKey) {
   return navigator.locks.request(lockPrefix + key[4], { ifAvailable: true }, async lock => {
-    if (lock) await removeDraft(key);
+    if (!lock) throw new Error('Draft is in use');
+    await removeDraft(key);
   });
 }
 
@@ -265,19 +267,23 @@ export function captureDraft(
   // Enqueue allocates fresh key arrays. Keep one marker until the whole
   // pending cycle retires, including a previous durable but superseded write.
   const slot = JSON.stringify(key);
-  const pending: PendingDraft = writes.get(slot) ?? { writeId: crypto.randomUUID(), writing: false };
-  const { writeId } = pending;
+  const pending: PendingDraft = writes.get(slot) ?? { key, writeId: crypto.randomUUID(), writing: false };
   writes.set(slot, pending);
   pending.latest = draft;
   if (!pending.writing) void drainDraft(key, pending, warn);
   return (departing?: boolean) => {
     if (writes.get(slot) !== pending) return;
-    writes.delete(slot);
-    pending.latest = undefined;
-    if (departing) {
-      try { noteDiscard(writeId); } catch { warn(); }
+    // Login can change during one save cycle. The latest ACK covers every
+    // slot this renderer wrote for the same physical canvas.
+    for (const [id, entry] of writes) {
+      if (entry.key[1] !== key[1] || entry.key[2] !== key[2] || entry.key[3] !== key[3] || entry.key[4] !== key[4]) continue;
+      writes.delete(id);
+      entry.latest = undefined;
+      if (departing) {
+        try { noteDiscard(entry.writeId); } catch { warn(); }
+      }
+      void ownWriter().then(() => removeDraft(entry.key)).catch(warn);
     }
-    void ownWriter().then(() => removeDraft(key)).catch(warn);
   };
 }
 

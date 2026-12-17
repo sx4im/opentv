@@ -2,6 +2,7 @@ import { openskydiveZh } from './openskydive.ts';
 
 export const zh = {
   canvasDraft: {
+    discardFailed: '未能丢弃草稿。请关闭正在使用这份草稿的其他窗口后重试。',
     ambiguous: '上次保存未收到确认，磁盘上的画布也有变动。选择“确定”应用你的编辑，选择“取消”保留磁盘版本。取消后可以用撤销找回本地版本。',
     blocked: '请先保存当前改动，再重新打开画布恢复草稿。',
     confirmDiscard: '画布保存失败。确定放弃未保存的更改并离开吗？选择取消可留在此处重试。',

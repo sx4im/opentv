@@ -140,3 +140,42 @@ test('edits waiting for writer ownership only serialize the newest snapshot', as
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(serialized, [29]);
 });
+
+test('discard reports contention instead of silently keeping a locked orphan', async t => {
+  const vite = await createTestViteModuleLoader(t);
+  const { discardOrphan } = await vite.ssrLoadModule('/src/store/canvasDrafts.ts');
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {
+    locks: { request: async (_: string, options: unknown, run: (lock: null) => unknown) => run(null) },
+  } });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'navigator', original);
+    else Reflect.deleteProperty(globalThis, 'navigator');
+  });
+  await assert.rejects(discardOrphan(['local', '/films', doc.projectId, doc.id, 'other']), /in use/);
+});
+
+test('retiring a pending canvas marks all its account slots and leaves unrelated roots alone', async t => {
+  const vite = await createTestViteModuleLoader(t);
+  const { captureDraft, draftWriter } = await vite.ssrLoadModule('/src/store/canvasDrafts.ts');
+  let markers = '';
+  const descriptors = ['navigator', 'localStorage'].map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const);
+  Object.defineProperties(globalThis, {
+    navigator: { configurable: true, value: { locks: { query: async () => ({}), request: () => new Promise(() => {}) } } },
+    localStorage: { configurable: true, value: { getItem: () => markers, setItem: (_: string, value: string) => { markers = value; } } },
+  });
+  t.after(() => {
+    for (const [name, descriptor] of descriptors) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else Reflect.deleteProperty(globalThis, name);
+    }
+  });
+  const capture = (scope: string, root = '/films') =>
+    captureDraft([scope, root, doc.projectId, doc.id, draftWriter()], { canvas: doc, past: [], future: [] }, assert.fail);
+  capture('local');
+  const unrelated = capture('local', '/other');
+  capture('signed-in')(true);
+  assert.equal(markers.split(',').length, 2);
+  unrelated(true);
+  assert.equal(markers.split(',').length, 3);
+});

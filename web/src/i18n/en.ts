@@ -2,6 +2,7 @@ import { openskydiveEn } from './openskydive.ts';
 
 export const en = {
   canvasDraft: {
+    discardFailed: 'Could not discard the draft. Close other windows using it and try again.',
     ambiguous: 'The last save was not confirmed and the canvas on disk changed. Select OK to apply your edits, or Cancel to keep the disk version. After Cancel, Undo brings back your local version.',
     blocked: 'Save your current changes, then reopen the canvas to restore the draft.',
     confirmDiscard: 'Canvas save failed. Discard unsaved changes and leave? Cancel to stay and retry.',
