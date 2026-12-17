@@ -363,7 +363,7 @@ export function createDesktopUpdates({
     // End this check before retrying. A cancelled canvas save or an aborted
     // install must leave the updater usable and the requirement in force.
     if (!closing && mandatoryTarget) {
-      retry = setTimeout(() => { void check('scheduled'); }, choice === 'retry' ? 1000 : 30_000);
+      retry = setTimeout(() => { void check(choice === 'retry' ? 'manual' : 'scheduled'); }, choice === 'retry' ? 1000 : 30_000);
       retry.unref();
     }
   }

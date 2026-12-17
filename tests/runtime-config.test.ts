@@ -401,11 +401,31 @@ test('desktop hides direct pricing before page load, renders notices as text, an
   await page.waitForSelector('[data-testid="settings-opendesign-go-link"]');
   const voiceNav = '[data-testid="settings-nav-openskydive"]';
   await page.waitForSelector(voiceNav);
+  // Exercise real display tracks without OS permissions or a desktop session.
+  await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    const stream = canvas.captureStream(1);
+    const track = stream.getVideoTracks()[0]!;
+    navigator.mediaDevices.getDisplayMedia = async () => {
+      canvas.getContext('2d')!.fillRect(0, 0, 20, 20);
+      return stream;
+    };
+    Object.defineProperty(window, 'sharedTrack', { value: track });
+  });
+  await page.waitForSelector('.otv-sk-mini-orb');
+  await page.$eval('.otv-sk-mini-orb', el => (el as HTMLElement).click());
+  await page.$eval('.otv-sk-pill-main', el => (el as HTMLElement).click());
+  await page.waitForSelector('.otv-sk-toggle');
+  await page.$eval('.otv-sk-toggle', el => (el as HTMLElement).click());
+  await page.waitForSelector('.otv-sk-toggle', { hidden: true });
+  await page.evaluate(() => Object.defineProperty(document, 'hidden', { value: true, configurable: true }));
   f.advance(envelope(5, { killSwitches: { openSkydive: false }, notices: Array.from({ length: 3 }, () => ({ en: 'Maintenance '.repeat(20) })) }));
+  await f.store.refresh();
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await page.waitForSelector(notice);
   assert.equal(await page.$('[data-testid="settings-opendesign-go-link"]'), null);
   assert.equal(await page.$(voiceNav), null);
+  await page.waitForFunction(() => Reflect.get(window, 'sharedTrack').readyState === 'ended');
   assert.equal(await page.evaluate(() => document.body.textContent?.includes('OpenDesign Go Console')), false);
   for (const width of [800, 1200]) {
     await page.setViewport({ width, height: 850 });
@@ -533,7 +553,10 @@ test('startup waits for the initial signed switches before touching detected MCP
   });
   env.trackStudio(studio);
   await studio.listen(0, '127.0.0.1');
+  const discovery = studio.app.request('/api/agents');
+  await new Promise(resolve => setImmediate(resolve));
   response.resolve(Response.json(envelope(1, { killSwitches: { localAgentsAutoDetect: false } })));
+  assert.equal((await discovery).status, 503);
   await runtimeConfig.refresh();
   const status = await studio.app.request('/api/mcp/config');
   assert.deepEqual((await status.json()).newHosts, []);

@@ -10,10 +10,12 @@ export function useRuntimeConfig(hosted: boolean) {
     const controller = new AbortController();
     let pending = false;
     async function read(wake = false) {
-      if (pending || document.hidden) return;
+      // Minimized windows can still own microphone and display tracks. Read
+      // local policy while hidden, without causing an extra remote wake.
+      if (pending) return;
       pending = true;
       try {
-        const response = await apiFetch('/runtime-config' + (wake ? '?wake=1' : ''), {
+        const response = await apiFetch('/runtime-config' + (wake && !document.hidden ? '?wake=1' : ''), {
           cache: 'no-store', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
         });
         if (!response.ok) return;

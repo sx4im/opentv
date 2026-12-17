@@ -15,6 +15,8 @@ import {
   type FreefallModelOption,
   type GuideAnnotation,
 } from './freefallClient';
+import { useI18n } from '../../store/useI18n';
+import { useVoiceMedia } from './useVoiceMedia';
 import { FreefallOverlay } from './FreefallOverlay';
 import { captureDesktopWindowDataUrl, OpenSkydiveCursorSvg, sendDesktopCursorOverlay } from './OpenSkydiveCursorSvg';
 import { OpenSkydivePermissionCard } from './OpenSkydivePermissionCard';
@@ -170,6 +172,7 @@ const DEMO_CHIPS_EN = [
 ];
 
 export function VoiceCompanion() {
+  const t = useI18n();
   const location = useLocation();
   const navigate = useNavigate();
   const locale = useAppStore((s) => s.locale);
@@ -253,7 +256,7 @@ export function VoiceCompanion() {
   });
 
   const audioCtxRef = useRef<AudioContext | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
+  const { capture, stopScreen, screenStreamRef, screenVideoRef, streamRef } = useVoiceMedia();
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const micDesiredRef = useRef(false);
   const chunksRef = useRef<Float32Array[]>([]);
@@ -296,8 +299,6 @@ export function VoiceCompanion() {
   const yieldedRef = useRef(false);
   const freefallAbortRef = useRef<AbortController | null>(null);
   const guideClearTimerRef = useRef<number | null>(null);
-  const screenStreamRef = useRef<MediaStream | null>(null);
-  const screenVideoRef = useRef<HTMLVideoElement | null>(null);
   const lastClickedElRef = useRef<HTMLElement | null>(null);
   const incompleteClauseRef = useRef(false);
   const executedClauseCountRef = useRef(0);
@@ -1009,18 +1010,14 @@ export function VoiceCompanion() {
       return true;
     }
     try {
-      const displayOpts = {
-        video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 5 } },
-        audio: false,
-        preferCurrentTab: true,
-      } as DisplayMediaStreamOptions;
-      const stream = await navigator.mediaDevices.getDisplayMedia(displayOpts);
+      const stream = await capture(true);
       const video = document.createElement('video');
       video.srcObject = stream;
       video.muted = true;
       video.playsInline = true;
       await video.play();
       await waitUntil(() => video.videoWidth > 0 && video.videoHeight > 0, 1500, 30);
+      if (screenStreamRef.current !== stream) return false;
       stream.getVideoTracks()[0]?.addEventListener('ended', () => {
         screenStreamRef.current = null;
         screenVideoRef.current = null;
@@ -1028,18 +1025,18 @@ export function VoiceCompanion() {
         setControlMode('bridge');
         setEouStatus(skT.screenShareEnded);
       });
-      screenStreamRef.current = stream;
       screenVideoRef.current = video;
       setScreenReady(true);
       return true;
     } catch {
+      stopScreen();
       setScreenReady(false);
       setControlMode('bridge');
       setEouStatus(skT.screenShareDenied);
       useAppStore.getState().pushToast(skT.screenShareDenied, 'info');
       return false;
     }
-  }, [skT]);
+  }, [skT, capture, stopScreen, screenStreamRef, screenVideoRef]);
 
   const captureViewportJpeg = useCallback(async (): Promise<string | null> => {
     const video = screenVideoRef.current;
@@ -1054,14 +1051,14 @@ export function VoiceCompanion() {
       }
     }
     return captureDesktopWindowDataUrl();
-  }, []);
+  }, [screenVideoRef]);
 
   const captureScreenFrameAndThumb = useCallback(async () => {
     const fromVideo = captureFrameAndThumb(screenVideoRef.current, 800, 450, 0.72);
     if (fromVideo) return fromVideo;
     const shot = await captureDesktopWindowDataUrl();
     return shot ? captureFrameAndThumbFromDataUrl(shot, 800, 450, 0.72) : null;
-  }, []);
+  }, [screenVideoRef]);
 
   // Helper: write text cleanly into either a rich contenteditable editor (e.g. PromptMentionEditor) or native input/textarea.
   const writeTextToElement = useCallback((el: HTMLElement | null, text: string) => {
@@ -1817,14 +1814,12 @@ export function VoiceCompanion() {
         setPhase(micDesiredRef.current ? 'listening' : 'idle');
       }
     },
-    [armWatcher, ensureScreenCapture, resolveCommandAnnotation, runSingleFreefallCommand],
+    [armWatcher, backendStatus?.visionModels, ensureScreenCapture, isZh, locale, resolveCommandAnnotation, runSingleFreefallCommand, screenVideoRef],
   );
 
   const toggleControlMode = useCallback(async () => {
     if (controlMode === 'dexter') {
-      screenStreamRef.current?.getTracks().forEach((t) => t.stop());
-      screenStreamRef.current = null;
-      screenVideoRef.current = null;
+      stopScreen();
       setScreenReady(false);
       setControlMode('bridge');
       writeOpenSkydivePrefs({ screenControl: false });
@@ -1837,7 +1832,7 @@ export function VoiceCompanion() {
       writeOpenSkydivePrefs({ screenControl: true });
       setEouStatus(skT.screenControlOn);
     }
-  }, [controlMode, ensureScreenCapture, skT]);
+  }, [controlMode, ensureScreenCapture, skT, stopScreen]);
 
   const submitTurn = useCallback(
     async (transcript: string, isFinalPause: boolean, localOnly = false): Promise<boolean> => {
@@ -2001,18 +1996,15 @@ export function VoiceCompanion() {
     setPhase('idle');
     setLevels([4, 6, 8, 5, 7, 5, 4]);
     setEouStatus('已停止收音 · 点击「一键连麦」或按 ⌥Space');
-  }, [cancelSpeculative, clearBrowserTimers]);
+  }, [cancelSpeculative, clearBrowserTimers, streamRef]);
 
   const startWaveformVisualizer = useCallback(async () => {
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      });
+      const stream = await capture();
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       const ctx = new AudioCtx();
       const source = ctx.createMediaStreamSource(stream);
       const processor = ctx.createScriptProcessor(2048, 1, 1);
-      streamRef.current = stream;
       audioCtxRef.current = ctx;
       processor.onaudioprocess = (ev) => {
         const input = ev.inputBuffer.getChannelData(0);
@@ -2035,7 +2027,7 @@ export function VoiceCompanion() {
     } catch {
       // Waveform is optional when using browser speech recognition.
     }
-  }, []);
+  }, [capture]);
 
   const startBrowserStt = useCallback(async () => {
     const Ctor = getSpeechRecognitionCtor();
@@ -2164,20 +2156,13 @@ export function VoiceCompanion() {
 
   const startWhisperStt = useCallback(async () => {
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-      });
+      const stream = await capture();
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       const ctx = new AudioCtx();
       const source = ctx.createMediaStreamSource(stream);
       const processor = ctx.createScriptProcessor(2048, 1, 1);
 
       micDesiredRef.current = true;
-      streamRef.current = stream;
       audioCtxRef.current = ctx;
       chunksRef.current = [];
       preRollRef.current = [];
@@ -2343,7 +2328,7 @@ export function VoiceCompanion() {
     } catch (err) {
       setEouStatus(err instanceof Error ? `麦克风启动失败：${err.message}` : '麦克风启动失败');
     }
-  }, [submitTurn, transcribeCurrentBuffer, tryExecuteFinishedClauses]);
+  }, [capture, submitTurn, transcribeCurrentBuffer, tryExecuteFinishedClauses]);
 
   // True streaming WebSocket ASR (sherpa-onnx Zipformer ~8ms/frame) + 250ms Speculative MLX Pre-flight.
   const startStreamingAsr = useCallback(async () => {
@@ -2365,9 +2350,8 @@ export function VoiceCompanion() {
         };
       });
 
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-      });
+      wsRef.current = ws;
+      const stream = await capture();
       const AudioCtx =
         window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       const ctx = new AudioCtx();
@@ -2375,8 +2359,6 @@ export function VoiceCompanion() {
       const processor = ctx.createScriptProcessor(2048, 1, 1);
 
       micDesiredRef.current = true;
-      wsRef.current = ws;
-      streamRef.current = stream;
       audioCtxRef.current = ctx;
       preRollRef.current = [];
       streamTextRef.current = '';
@@ -2713,6 +2695,8 @@ export function VoiceCompanion() {
       source.connect(processor);
       processor.connect(ctx.destination);
     } catch {
+      wsRef.current?.close();
+      wsRef.current = null;
       // Automatically fall back to local SenseVoice chunk mode if streaming WS is unavailable.
       setSttEngine('local');
       setEouStatus('流式端口未就绪，已自动回退至本地 SenseVoice');
@@ -2727,7 +2711,7 @@ export function VoiceCompanion() {
     startWhisperStt,
     submitTurn,
     transcribeCurrentBuffer,
-    tryExecuteFinishedClauses,
+    capture,
   ]);
 
   const startMic = useCallback(async () => {
@@ -2818,7 +2802,11 @@ export function VoiceCompanion() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isZh, micOn, pendingConfirm, pillCollapsed, pillHidden, startMic, stopMic]);
 
-  useEffect(() => stopMic, [stopMic]);
+  useEffect(() => () => {
+    yieldedRef.current = true;
+    freefallAbortRef.current?.abort();
+    stopMic();
+  }, [stopMic]);
 
   const phaseLabel =
     phase === 'listening'
@@ -3336,7 +3324,7 @@ export function VoiceCompanion() {
                   setGuideAnnotations([]);
                 }}
               >
-                {isZh ? '取消' : 'Cancel'}
+                {t.app.cancel}
               </Button>
             </div>
           </div>

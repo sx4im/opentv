@@ -149,3 +149,25 @@ export function testDesktopPolicy(desktopFixture) {
     assert.match(f.dialogs.at(-1).message, /0\.1\.4/);
   });
 }
+
+test('the explicit retry in a required dialog can download with background transfers off', async t => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+  const attempts = [];
+  const updater = Object.assign(new EventEmitter(), {
+    async checkForUpdates() {
+      attempts.push(this.autoDownload);
+      return { isUpdateAvailable: true, updateInfo: { version: '0.1.4' },
+        downloadPromise: this.autoDownload ? Promise.resolve() : null };
+    },
+  });
+  const updates = createDesktopUpdates({
+    platform: 'win32', env: {}, packaged: true, currentVersion: '0.1.3', load: async () => updater,
+    required: async (_version, ready) => ready ? 'quit' : 'retry',
+  });
+  updates.applyRuntimeConfig({ minAppVersion: '0.1.4', killSwitches: { autoUpdateDownload: false } });
+  await updates.check('startup');
+  t.mock.timers.tick(1000);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(attempts, [false, true]);
+  assert.equal(updates.staged.target, '0.1.4');
+});

@@ -99,8 +99,8 @@ export class RuntimeConfigStore {
     this.shutdown = new AbortController();
     this.onChange = onChange;
     this.publish();
-    void this.refresh();
     this.timer = setInterval(() => void this.refresh(), refreshMs).unref();
+    return this.refresh();
   }
 
   async close() {

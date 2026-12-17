@@ -358,6 +358,7 @@ export async function createServer(
     ? new ProviderService(options.configPath)
     : getProviderService();
 
+  let initialPolicy: Promise<void> | undefined;
   const autoDetect = () => config().killSwitches?.localAgentsAutoDetect !== false;
   const h3Enabled = () => config().killSwitches?.localH3Install !== false;
   if (runtime) setLocalH3InstallPolicy(providers, h3Enabled);
@@ -2751,6 +2752,7 @@ export async function createServer(
   });
 
   api.post('/local-h3/connect', async (c) => {
+    await initialPolicy;
     if (!h3Enabled()) return unavailable(c);
     const body = (await c.req.json().catch(() => ({}))) as { baseUrl?: string; engine?: 'freevideo' | 'comfyui' | 'sglang' | 'h3c' | 'h3-ncnn'; roughMode?: number };
     const report = await runLocalH3Doctor(REPO_ROOT, { refresh: true });
@@ -2771,6 +2773,7 @@ export async function createServer(
   });
 
   api.post('/local-h3/start', async (c) => {
+    await initialPolicy;
     if (!h3Enabled()) return unavailable(c);
     try {
       const raw = await c.req.text();
@@ -2850,6 +2853,7 @@ export async function createServer(
   });
 
   async function handleDiagnosticsExport(c: Context, clientPayload?: unknown) {
+    await initialPolicy;
     const [media, agents, sculta, catalogStatus] = await Promise.all([
       getMediaToolStatus(),
       autoDetect() ? discoverLocalAgents({ refresh: false }) : [],
@@ -2920,6 +2924,7 @@ export async function createServer(
   }
 
   api.get('/agents', async (c) => {
+    await initialPolicy;
     if (!autoDetect()) return unavailable(c);
     const refresh = c.req.query('refresh') === 'true';
     const agents = await discoverLocalAgents({ refresh });
@@ -2927,6 +2932,7 @@ export async function createServer(
   });
 
   api.post('/agents/custom', async (c) => {
+    await initialPolicy;
     if (!autoDetect()) return unavailable(c);
     const body = (await c.req.json()) as LocalAgentInfo & {
       argsTemplate?: string[];
@@ -2950,6 +2956,7 @@ export async function createServer(
   });
 
   api.post('/agents/:id/inspect', async (c) => {
+    await initialPolicy;
     if (!autoDetect()) return unavailable(c);
     const agent = await inspectLocalAgent(c.req.param('id'), { signal: c.req.raw.signal });
     return c.json({ agent: await withSwitchedModel(agent) });
@@ -3664,6 +3671,7 @@ export async function createServer(
   // Keep the transcribe handler after the API wildcard so the guard sees its registered route last.
   const voice = standaloneApiPrefix + '/voice-companion';
   app.use(voice + '/*', async (c, next) => {
+    await initialPolicy;
     if (config().killSwitches?.openSkydive !== false ||
         c.req.path === voice + '/local-models/cancel' || c.req.path === voice + '/local-models/stop') return next();
     return unavailable(c);
@@ -3863,7 +3871,7 @@ export async function createServer(
       server.once('listening', onListening);
       server.listen(targetPort, targetHost);
     });
-    runtime?.start(snapshot => {
+    initialPolicy = runtime?.start(snapshot => {
       desktopPolicy(snapshot);
       if (snapshot.killSwitches?.localH3Install === false) cancelLocalH3(providers);
       if (snapshot.killSwitches?.openSkydive === false) {
