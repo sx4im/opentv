@@ -89,7 +89,15 @@ export function recoveryHistory(current: CanvasDocument) {
 }
 
 export function recoverDraft(draft: CanvasDraft, current: CanvasDocument) {
-  if (draft.canvas.revision === current.revision) return draft;
+  if (draft.canvas.revision === current.revision) {
+    // The revision omits viewport changes saved by other editors.
+    const before = draft.base?.viewport;
+    const local = draft.canvas.viewport;
+    if (draft.base && before?.x === local?.x && before?.y === local?.y && before?.zoom === local?.zoom) {
+      return { ...draft, canvas: { ...draft.canvas, viewport: current.viewport } };
+    }
+    return draft;
+  }
   // A background job may have added outputs since the crash. Avoid replaying
   // old undo entries across revisions. One Undo returns to the disk snapshot.
   const canvas = draft.base ? reconcileCanvas(draft.canvas, current, draft.base) :

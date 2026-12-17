@@ -179,3 +179,16 @@ test('retiring a pending canvas marks all its account slots and leaves unrelated
   unrelated(true);
   assert.equal(markers.split(',').length, 3);
 });
+
+test('same-revision recovery preserves newer disk viewport unless the draft edited it', async t => {
+  const vite = await createTestViteModuleLoader(t);
+  const { recoverDraft } = await vite.ssrLoadModule('/src/store/canvasDrafts.ts');
+  const base = { ...doc, viewport: { x: 1, y: 2, zoom: 1 } };
+  const disk = { ...doc, viewport: { x: 3, y: 4, zoom: 2 } };
+  const draft = { base, canvas: { ...base, name: 'Edited' }, past: [base], future: [] };
+  const restored = recoverDraft(draft, disk);
+  assert.deepEqual(restored.canvas, { ...disk, name: 'Edited' });
+  assert.deepEqual(restored.past, draft.past);
+  const local = { ...draft.canvas, viewport: { x: 9, y: 2, zoom: 1 } };
+  assert.deepEqual(recoverDraft({ ...draft, canvas: local }, disk).canvas, local);
+});
