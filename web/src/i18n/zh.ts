@@ -2,6 +2,7 @@ import { openskydiveZh } from './openskydive.ts';
 
 export const zh = {
   canvasDraft: {
+    confirmDiscard: '画布保存失败。确定放弃未保存的更改并离开吗？选择取消可留在此处重试。',
     title: '恢复未保存的改动？',
     open: '查看草稿',
     restore: '恢复草稿',

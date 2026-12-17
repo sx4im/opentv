@@ -1,3 +1,5 @@
+import type { StoreApi } from 'zustand';
+import type { AppState } from './useAppStore';
 import type { CanvasDocument } from '@shared/types';
 import { originals } from './canvasBase';
 
@@ -57,9 +59,35 @@ export function reconcileCanvas(local: CanvasDocument, remote: CanvasDocument, b
 
 // A 409 can follow a committed PUT whose response never arrived. In that
 // case diff against the actual write, including a subsequent undo of it.
-export function reconcileConflict(current: CanvasDocument, latest: CanvasDocument, previous?: CanvasDocument) {
+function reconcileConflict(current: CanvasDocument, latest: CanvasDocument, previous?: CanvasDocument) {
   const applied = previous && previous.revision === current.revision &&
     previous.name === latest.name && equal(previous.nodes, latest.nodes) &&
     equal(previous.edges, latest.edges) && equal(previous.consistencyLock, latest.consistencyLock);
   return reconcileCanvas(current, latest, applied ? previous : undefined);
+}
+
+export async function rebaseConflict({
+  get, set, key, previous, unacknowledged, rebase, read,
+}: {
+  get: StoreApi<AppState>['getState'];
+  set: StoreApi<AppState>['setState'];
+  key: string;
+  previous?: CanvasDocument;
+  unacknowledged: Map<string, CanvasDocument>;
+  rebase: (current: CanvasDocument, next: CanvasDocument) => void;
+  read: () => Promise<CanvasDocument>;
+}) {
+  const latest = await read();
+  const current = get().canvases[key];
+  const merged = reconcileConflict(current, latest, previous);
+  unacknowledged.delete(key);
+  const { name, viewport, consistencyLock, nodes, edges } = latest;
+  set(state => ({
+    canvases: { ...state.canvases, [key]: merged },
+    historyPast: { ...state.historyPast, [key]: [{ nodes, edges, fields: { name, viewport, consistencyLock } }] },
+    historyFuture: { ...state.historyFuture, [key]: [] },
+    ...(state.getActiveCanvas() === current && { canUndo: true, canRedo: false }),
+  }));
+  rebase(current, merged);
+  return { current, merged };
 }

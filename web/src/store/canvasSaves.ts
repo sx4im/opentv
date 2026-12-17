@@ -1,5 +1,8 @@
 import { getHost, nativeCanvasFlush } from '../host.ts';
 
+declare const __OPENTV_MOUNTED__: boolean;
+const mounted = typeof __OPENTV_MOUNTED__ !== 'undefined' && __OPENTV_MOUNTED__;
+
 type Save = {
   write: () => Promise<unknown>;
   retireDraft?: (departing?: boolean) => void;
@@ -68,9 +71,10 @@ export function createCanvasSaves() {
     return pending.size === 0;
   }
 
-  async function canLeave(confirmDiscard: () => boolean) {
+  async function canLeave(confirmDiscard: () => boolean | Promise<() => boolean>) {
     if (await flushAll()) return true;
-    if (!confirmDiscard()) return false;
+    const confirm = confirmDiscard();
+    if (!(typeof confirm === 'boolean' ? confirm : (await confirm)())) return false;
     for (const save of pending.values()) {
       clearTimeout(save.timer);
       save.retireDraft?.();
@@ -84,6 +88,7 @@ export function createCanvasSaves() {
   // renderer crash never reaches pagehide. Keep edits made after the dialog.
   const nativeLeave = new Map<string, Save['retireDraft']>();
   async function flushForNativeLeave() {
+    if (mounted) return flushAll();
     nativeLeave.clear();
     const saved = await flushAll();
     if (!saved) for (const [key, save] of pending) nativeLeave.set(key, save.retireDraft);
@@ -91,6 +96,7 @@ export function createCanvasSaves() {
   }
 
   function nativePageHide() {
+    if (mounted) return;
     for (const [key, save] of pending) {
       if (nativeLeave.get(key) === save.retireDraft) save.retireDraft?.(true);
     }

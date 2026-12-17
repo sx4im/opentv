@@ -1305,45 +1305,9 @@ function createAppStore(
 
   let leaving: Promise<boolean> | undefined;
   function confirmCanvasLeave() {
-    return leaving ??= canvasSaves.canLeave(() => {
-      if (signal.aborted) return false;
-      const state = store.getState();
-      const discard = window.confirm(state.locale === 'zh-CN'
-        ? '画布保存失败。确定放弃未保存的更改并离开吗？选择取消可留在此处重试。'
-        : 'Canvas save failed. Discard unsaved changes and leave? Cancel to stay and retry.');
-      if (!discard) return false;
-
-      // Closing another project tab can reactivate this one directly from cache.
-      // Clear the undo history immediately, but evict the active snapshot only on departure.
-      const { activeProjectId, activeCanvasId } = state;
-      const canvases = { ...state.canvases };
-      const historyPast = { ...state.historyPast };
-      const historyFuture = { ...state.historyFuture };
-      for (const key of Object.keys(canvases)) {
-        if (!hasUnsavedChanges(key)) continue;
-        if (activeProjectId && activeCanvasId && key === canvasKey(activeProjectId, activeCanvasId)) {
-          // Creating/linking the next workspace can fail. Keep the editor mounted
-          // until a reload replaces this snapshot or navigation actually commits.
-          const discarded = canvases[key];
-          const unsubscribe = store.subscribe(next => {
-            if (next.canvases[key] !== discarded) {
-              unsubscribe();
-            } else if (next.route !== 'workspace' || next.activeProjectId !== activeProjectId || next.activeCanvasId !== activeCanvasId) {
-              unsubscribe();
-              const remaining = { ...next.canvases };
-              delete remaining[key];
-              store.setState({ canvases: remaining });
-            }
-          });
-          queueMicrotask(() => refreshRemoteCanvas(activeProjectId, activeCanvasId, true));
-        } else {
-          delete canvases[key];
-        }
-        delete historyPast[key];
-        delete historyFuture[key];
-      }
-      store.setState({ canvases, historyPast, historyFuture, canUndo: false, canRedo: false });
-      return true;
+    return leaving ??= canvasSaves.canLeave(async () => {
+      const { discardCanvas } = await import('./discardCanvas');
+      return () => discardCanvas(store, signal, canvasKey, refreshRemoteCanvas);
     }).finally(() => { leaving = undefined; });
   }
 

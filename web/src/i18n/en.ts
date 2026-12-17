@@ -2,6 +2,7 @@ import { openskydiveEn } from './openskydive.ts';
 
 export const en = {
   canvasDraft: {
+    confirmDiscard: 'Canvas save failed. Discard unsaved changes and leave? Cancel to stay and retry.',
     title: 'Recover unsaved changes?',
     open: 'Review draft',
     restore: 'Restore draft',

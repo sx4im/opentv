@@ -2,7 +2,7 @@ import type { StoreApi } from 'zustand';
 import type { CanvasDocument } from '@shared/types';
 import { api, ApiError } from '../api/client';
 import type { AppState } from './useAppStore';
-import { captureDraft, draftMatches, draftScope, recoverDraft, recoveryHistory, type DraftKey } from './canvasDrafts';
+import { captureDraft, draftMatches, draftScope, recoverDraft, type DraftKey } from './canvasDrafts';
 import { canvasBase, rememberCanvasBase } from './canvasBase';
 
 declare const __OPENTV_MOUNTED__: boolean;
@@ -112,20 +112,11 @@ export function canvasPersistence({
           saved = await api.saveCanvas(activeProjectId, sent, clientSaveId);
         } catch (error) {
           if (!(error instanceof ApiError) || error.status !== 409 || !sent.revision) throw error;
-          const [latest, { reconcileConflict }] = await Promise.all([
-            api.getCanvas(activeProjectId, activeCanvasId, AbortSignal.timeout(6000)),
-            import('./reconcileCanvas'),
-          ]);
-          const current = get().canvases[key];
-          const merged = reconcileConflict(current, latest, previous);
-          unacknowledged.delete(key);
-          set(state => ({
-            canvases: { ...state.canvases, [key]: merged },
-            historyPast: { ...state.historyPast, [key]: recoveryHistory(latest) },
-            historyFuture: { ...state.historyFuture, [key]: [] },
-            ...(state.getActiveCanvas() === current && { canUndo: true, canRedo: false }),
-          }));
-          rebase(current, merged);
+          const { rebaseConflict } = await import('./reconcileCanvas');
+          const { current, merged } = await rebaseConflict({
+            get, set, key, previous, unacknowledged, rebase,
+            read: () => api.getCanvas(activeProjectId, activeCanvasId, AbortSignal.timeout(6000)),
+          });
           // A newer queued write owns the merged snapshot. Otherwise retry once
           // immediately, leaving further conflicts to the bounded backoff.
           if (current !== sent) throw error;
