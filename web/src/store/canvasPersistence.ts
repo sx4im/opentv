@@ -23,6 +23,7 @@ export function canvasPersistence({
 }: Context): Pick<AppState, 'saveCanvas' | 'saveActiveCanvas' | 'restoreCanvasDraft'> {
   const { hasUnsavedChanges } = canvasSaves;
   const rebased = new WeakMap<CanvasDocument, CanvasDocument>();
+  const slots = new WeakMap<CanvasDocument, DraftKey>();
   const recovering = new WeakMap<CanvasDocument, DraftKey>();
   let warned = false;
   function warnDraft() {
@@ -30,6 +31,23 @@ export function canvasPersistence({
     warned = true;
     const state = get();
     state.pushToast(getTranslations(state.locale).canvasDraft.unavailable, 'error');
+  }
+
+  function persist(doc: CanvasDocument, slot: DraftKey) {
+    slots.set(doc, slot);
+    const state = get();
+    const key = canvasKey(doc.projectId, doc.id);
+    return captureDraft(slot, {
+      canvas: doc, base: canvasBase(doc), past: state.historyPast[key] ?? [], future: state.historyFuture[key] ?? [],
+    }, warnDraft, recovering.get(doc));
+  }
+
+  function rebase(current: CanvasDocument, next: CanvasDocument) {
+    rebased.set(current, next);
+    // An ACK can make an apparent no-op (e.g. add then undo) a real edit.
+    // Advance its durable base too, keeping the enqueue-time account.
+    const slot = slots.get(current);
+    if (slot) persist(next, slot);
   }
 
   return {
@@ -68,9 +86,7 @@ export function canvasPersistence({
       const scope = !hosted && draftScope(state.accountStatus);
       const root = state.projects.find(project => project.id === activeProjectId)?.rootDir;
       const retireDraft = scope && root && doc.projectId === activeProjectId && doc.id === activeCanvasId
-        ? captureDraft([scope, root, activeProjectId, activeCanvasId, clientSaveId], {
-            canvas: doc, base: canvasBase(doc), past: state.historyPast[key] ?? [], future: state.historyFuture[key] ?? [],
-          }, warnDraft, recovering.get(doc))
+        ? persist(doc, [scope, root, activeProjectId, activeCanvasId, clientSaveId])
         : undefined;
       let queued = doc;
       canvasSaves.enqueue(key, async () => {
@@ -88,7 +104,7 @@ export function canvasPersistence({
           const latest = await api.getCanvas(activeProjectId, activeCanvasId, AbortSignal.timeout(6000));
           const current = get().canvases[key];
           const merged = reconcileCanvas(current, latest);
-          rebased.set(current, merged);
+          rebase(current, merged);
           set(state => ({ canvases: { ...state.canvases, [key]: merged } }));
           // A newer queued write owns the merged snapshot. Otherwise retry once
           // immediately, leaving further conflicts to the bounded backoff.
@@ -104,7 +120,7 @@ export function canvasPersistence({
           }
           if (!current || saved === sent) return state;
           const next = reconcileCanvas(current, saved, sent);
-          rebased.set(current, next);
+          rebase(current, next);
           return { canvases: { ...state.canvases, [key]: next } };
         });
       }, retireDraft);

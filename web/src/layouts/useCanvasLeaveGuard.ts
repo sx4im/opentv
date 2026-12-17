@@ -1,4 +1,5 @@
 import { use, useEffect } from 'react';
+import { getHost, nativeCanvasFlush } from '../host';
 import { useBlocker } from 'react-router';
 import type { canvasSaves } from '../store/canvasSaves';
 import { PortalContainer } from '../productRoot';
@@ -29,10 +30,13 @@ export function useCanvasLeaveGuard() {
   }, [blocker]);
 
   useEffect(() => {
-    if (!hosted) window.flushCanvasSaves = saves.flushAll;
+    const native = !hosted && getHost().available(nativeCanvasFlush);
+    if (!hosted) window.flushCanvasSaves = native ? saves.flushForNativeLeave : saves.flushAll;
+    if (native) window.addEventListener('pagehide', saves.nativePageHide);
     window.addEventListener('beforeunload', saves.beforeUnload);
     return () => {
       if (!hosted) delete window.flushCanvasSaves;
+      if (native) window.removeEventListener('pagehide', saves.nativePageHide);
       window.removeEventListener('beforeunload', saves.beforeUnload);
     };
   }, [hosted, saves]);

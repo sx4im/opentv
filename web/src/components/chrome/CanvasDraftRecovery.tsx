@@ -1,4 +1,5 @@
 import { Dialog } from '@base-ui/react/dialog';
+import '../common/confirm-dialog.css';
 import { Button } from 'open-design-ui/button';
 import { useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';

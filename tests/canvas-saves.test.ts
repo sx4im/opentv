@@ -272,3 +272,38 @@ test('only the latest successful save or an explicit discard retires its draft',
   await saves.flushAll();
   assert.deepEqual(cleared, ['pending', 'saved']);
 });
+
+test('native leave retires only the drafts from a failed flush after the document actually departs', async () => {
+  const saves = createCanvasSaves();
+  const cleared: string[] = [];
+  const fail = async () => { throw new Error('offline'); };
+  saves.enqueue('p:a', fail, () => cleared.push('discarded'));
+  saves.nativePageHide();
+  assert.equal(cleared.length, 0);
+  assert.equal(await saves.flushForNativeLeave(), false);
+  assert.equal(cleared.length, 0);
+  saves.enqueue('q:a', fail, () => cleared.push('newer'));
+  saves.nativePageHide();
+  assert.deepEqual(cleared, ['discarded']);
+  await saves.canLeave(() => true);
+});
+
+test('undo and redo restore canvas-level fields after recovery across revisions', async t => {
+  const { useAppStore, api, canvasSaves } = await loadCanvasStore(t);
+  const current = { id: 'a', projectId: 'p', revision: 'r2', name: 'Saved', nodes: [], edges: [] };
+  const edited = { ...current, name: 'Edited', revision: 'r1', consistencyLock: { locked: true, characterIds: [] } };
+  api.saveCanvas = async (_: string, doc: CanvasDocument) => doc;
+  useAppStore.setState({
+    activeProjectId: 'p', activeCanvasId: 'a', canvases: { 'p:a': current },
+    accountStatus: { signedIn: false }, projects: [{ id: 'p', rootDir: '/films' }],
+  });
+  const state = useAppStore.getState();
+  assert.ok(state.restoreCanvasDraft(['local', '/films', 'p', 'a', 'writer'], { canvas: edited, past: [], future: [] }, current));
+  state.undo();
+  assert.equal(state.getActiveCanvas().name, 'Saved');
+  assert.equal(state.getActiveCanvas().consistencyLock, undefined);
+  state.redo();
+  assert.equal(state.getActiveCanvas().name, 'Edited');
+  assert.ok(state.getActiveCanvas().consistencyLock.locked);
+  await canvasSaves.flushAll();
+});

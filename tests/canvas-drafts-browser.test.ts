@@ -3,14 +3,17 @@ import { existsSync } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import { createServer } from '../server/index.ts';
 import { browserTestConfig } from './helpers/browser.ts';
 import { manageOpenDesignFixture } from './opendesign-fixture.ts';
 
-test('an interrupted canvas save survives renderer loss, offers recovery, restores undo and clears on ACK', async t => {
+async function fixtureForDraft(t: TestContext) {
   const { executablePath, screenshots } = browserTestConfig;
-  if (!executablePath || !existsSync('web/dist/index.html')) return t.skip('Requires npm run build and CHROME_PATH');
+  if (!executablePath || !existsSync('web/dist/index.html')) {
+    t.skip('Requires npm run build and CHROME_PATH');
+    return;
+  }
   const home = await mkdtemp(path.join(os.tmpdir(), 'canvas drafts '));
   const fixture = manageOpenDesignFixture(t, home);
   fixture.setEnvironment({ HOME: home, PATH: browserTestConfig.path, OPENTV_TELEMETRY: '0' });
@@ -19,6 +22,7 @@ test('an interrupted canvas save survives renderer loss, offers recovery, restor
     templatesPath: path.join(home, 'templates.json'), enableWatcher: false, tracking: { spmA: null },
   });
   fixture.trackStudio(studio);
+  await studio.providers.updateUserSettings({ locale: 'en-US' });
   const { store } = studio;
   const { project, canvas } = await store.createProject({ name: 'Night train' });
   const { node } = await store.addNode(project.id, canvas.id, {
@@ -36,6 +40,13 @@ test('an interrupted canvas save survives renderer loss, offers recovery, restor
   const route = '/projects/' + project.id + '/canvas/' + canvas.id;
   const endpoint = url + '/api/projects/' + project.id + '/canvases/' + canvas.id;
   const selector = '.react-flow__node[data-id="' + node.id + '"]';
+  return { open, route, endpoint, selector, store, project, canvas, node, screenshots };
+}
+
+test('an interrupted canvas save survives renderer loss, offers recovery, restores undo and clears on ACK', async t => {
+  const fixture = await fixtureForDraft(t);
+  if (!fixture) return;
+  const { open, route, endpoint, selector, store, project, canvas, node, screenshots } = fixture;
   const first = await open(route);
   await first.waitForSelector(selector);
   await first.setRequestInterception(true);
@@ -51,7 +62,6 @@ test('an interrupted canvas save survives renderer loss, offers recovery, restor
   assert.equal((await store.getCanvas(project.id, canvas.id)).nodes.length, 1);
   const reopened = await open(route);
   await reopened.waitForSelector(selector);
-  if (screenshots) await reopened.screenshot({ path: path.join(screenshots, 'reopened.png') });
   await reopened.waitForSelector('[data-testid="canvas-draft-restore"]');
   if (screenshots) await reopened.screenshot({ path: path.join(screenshots, 'recovery.png') });
   const saved = () => reopened.waitForResponse(res => res.url() === endpoint && res.request().method() === 'PUT' && res.ok());
@@ -74,4 +84,52 @@ test('an interrupted canvas save survives renderer loss, offers recovery, restor
     db.close();
     return new Promise<boolean>(resolve => { count.onsuccess = () => resolve(count.result === 0); });
   });
+});
+
+test('a pending undo survives an earlier deletion ACK and can be reopened from home', async t => {
+  const fixture = await fixtureForDraft(t);
+  if (!fixture) return;
+  const { open, route, endpoint, selector, store, project, canvas, node, screenshots } = fixture;
+  const page = await open(route);
+  await page.waitForSelector(selector);
+  await page.setRequestInterception(true);
+  const release = Promise.withResolvers<void>();
+  page.on('request', request => {
+    if (request.method() !== 'PUT' || request.url() !== endpoint) void request.continue();
+    else if (JSON.parse(request.postData()!).nodes.length) void request.abort();
+    else void release.promise.then(() => request.continue());
+  });
+  const deleting = page.waitForRequest(r => r.url() === endpoint && r.method() === 'PUT' && !JSON.parse(r.postData()!).nodes.length);
+  await page.locator(selector + ' .otv-node-eyebrow-title').click();
+  await page.keyboard.press('Delete');
+  await deleting;
+  await page.keyboard.down('Control');
+  await page.keyboard.press('z');
+  await page.keyboard.up('Control');
+  await page.waitForSelector(selector);
+  const undoing = page.waitForRequest(r => r.url() === endpoint && r.method() === 'PUT' && JSON.parse(r.postData()!).nodes.length === 1);
+  release.resolve();
+  await undoing;
+  const revision = (await store.getCanvas(project.id, canvas.id)).revision;
+  await page.waitForFunction(async expected => {
+    const db = await new Promise<IDBDatabase>(resolve => {
+      const req = indexedDB.open('opentv-canvas-drafts');
+      req.onsuccess = () => resolve(req.result);
+    });
+    const records = db.transaction('drafts').objectStore('drafts').getAll();
+    db.close();
+    return new Promise<boolean>(resolve => {
+      records.onsuccess = () => resolve(JSON.parse(records.result[0].payload).base.revision === expected);
+    });
+  }, {}, revision);
+  assert.equal((await store.getCanvas(project.id, canvas.id)).nodes.length, 0);
+  await page.close({ runBeforeUnload: false });
+  const home = await open('/');
+  await home.waitForSelector('[data-testid="canvas-draft-open"]');
+  if (screenshots) await home.screenshot({ path: path.join(screenshots, 'home.png') });
+  await home.locator('[data-testid="canvas-draft-open"]').click();
+  const restored = home.waitForResponse(res => res.url() === endpoint && res.request().method() === 'PUT' && res.ok());
+  await home.locator('[data-testid="canvas-draft-restore"]').click();
+  await restored;
+  assert.equal((await store.getCanvas(project.id, canvas.id)).nodes[0]?.id, node.id);
 });

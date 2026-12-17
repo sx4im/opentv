@@ -78,13 +78,17 @@ export function decodeDraft(key: DraftKey, payload: string): CanvasDraft | undef
   }
 }
 
+export function recoveryFields({ name, viewport, consistencyLock }: Pick<CanvasDocument, 'name' | 'viewport' | 'consistencyLock'>) {
+  return { name, viewport, consistencyLock };
+}
+
 export function recoverDraft(draft: CanvasDraft, current: CanvasDocument) {
   if (draft.canvas.revision === current.revision) return draft;
   // A background job may have added outputs since the crash. Avoid replaying
   // old undo entries across revisions. One Undo returns to the disk snapshot.
   const canvas = draft.base ? reconcileCanvas(draft.canvas, current, draft.base) :
     { ...draft.canvas, revision: current.revision };
-  return { canvas, past: [{ nodes: current.nodes, edges: current.edges }], future: [] };
+  return { canvas, past: [{ nodes: current.nodes, edges: current.edges, fields: recoveryFields(current) }], future: [] };
 }
 
 const retention = 7 * 24 * 60 * 60 * 1000;

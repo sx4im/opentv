@@ -80,6 +80,23 @@ export function createCanvasSaves() {
     return true;
   }
 
+  // Electron confirms discard outside the renderer. A cancelled dialog or a
+  // renderer crash never reaches pagehide. Keep edits made after the dialog.
+  const nativeLeave = new Map<string, Save['retireDraft']>();
+  async function flushForNativeLeave() {
+    nativeLeave.clear();
+    const saved = await flushAll();
+    if (!saved) for (const [key, save] of pending) nativeLeave.set(key, save.retireDraft);
+    return saved;
+  }
+
+  function nativePageHide() {
+    for (const [key, save] of pending) {
+      if (nativeLeave.get(key) === save.retireDraft) save.retireDraft?.();
+    }
+    nativeLeave.clear();
+  }
+
   function beforeUnload(event: BeforeUnloadEvent) {
     if (!pending.size) return;
     // Browsers cannot await a PUT in beforeunload. Protect unacknowledged
@@ -92,7 +109,7 @@ export function createCanvasSaves() {
   }
 
   return {
-    enqueue, flush, flushAll, canLeave, beforeUnload,
+    enqueue, flush, flushAll, canLeave, beforeUnload, flushForNativeLeave, nativePageHide,
     async dispose() {
       // The shell awaits unmount. Drain the final edits before disconnecting
       // the transport, and never let a retry reach a later mount.

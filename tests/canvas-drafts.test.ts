@@ -59,6 +59,7 @@ test('a conflicting recovery reapplies local changes without dropping server add
   const result = recoverDraft({ base, canvas: doc, past: [doc], future: [doc] }, latest);
   assert.deepEqual(result.canvas.nodes.map((item: { id: string }) => item.id), ['new']);
   assert.equal(result.canvas.revision, latest.revision);
-  assert.deepEqual(result.past, [{ nodes: latest.nodes, edges: latest.edges }]);
+  assert.deepEqual(result.past, [{ nodes: latest.nodes, edges: latest.edges,
+    fields: { name: latest.name, viewport: latest.viewport, consistencyLock: latest.consistencyLock } }]);
   assert.deepEqual(result.future, []);
 });

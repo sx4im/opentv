@@ -16,7 +16,7 @@ import { createUiPreferencesSync } from './uiPreferencesSync';
 import { createStore, useStore, type StoreApi } from 'zustand';
 import { hasConnectionContent, markConnectionChanges } from './canvasRegeneration';
 import { canvasPersistence } from './canvasPersistence';
-import type { CanvasDraft, DraftKey } from './canvasDrafts';
+import { recoveryFields, type CanvasDraft, type DraftKey } from './canvasDrafts';
 import { rememberCanvasBase } from './reconcileCanvas';
 import { canvasSaves as standaloneSaves, createCanvasSaves } from './canvasSaves';
 import {
@@ -191,6 +191,7 @@ export function normalizeSettingsSection(section?: string): SettingsSection {
 }
 
 export interface CanvasHistorySnapshot {
+  fields?: Pick<CanvasDocument, 'name' | 'viewport' | 'consistencyLock'>;
   nodes: CanvasNode[];
   edges: CanvasEdge[];
 }
@@ -2519,6 +2520,7 @@ function createAppStore(
     const prev = past[past.length - 1];
     const nextPast = past.slice(0, -1);
     const currentSnap: CanvasHistorySnapshot = structuredClone({
+      fields: prev.fields && recoveryFields(current),
       nodes: current.nodes,
       edges: current.edges,
     });
@@ -2534,6 +2536,7 @@ function createAppStore(
           ...state.canvases,
           [key]: {
             ...current,
+            ...(prev.fields && recoveryFields(prev.fields)),
             nodes: restoredNodes,
             edges: structuredClone(prev.edges),
             updatedAt: new Date().toISOString(),
@@ -2562,6 +2565,7 @@ function createAppStore(
     const next = future[0];
     const nextFuture = future.slice(1);
     const currentSnap: CanvasHistorySnapshot = structuredClone({
+      fields: next.fields && recoveryFields(current),
       nodes: current.nodes,
       edges: current.edges,
     });
@@ -2577,6 +2581,7 @@ function createAppStore(
           ...state.canvases,
           [key]: {
             ...current,
+            ...(next.fields && recoveryFields(next.fields)),
             nodes: restoredNodes,
             edges: structuredClone(next.edges),
             updatedAt: new Date().toISOString(),
