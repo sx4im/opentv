@@ -33,7 +33,9 @@ function mergeItems<T extends { id: string }>(
     // An attempted addition is a merge base only if it reached disk.
     const original = before.get(item.id) ?? (server && sent.at(-1));
     latest.delete(item.id);
-    if (original && server) result.push(merge(original, item, server, sent));
+    // With no shared ancestor for this ID, the disk alternative must keep
+    // the server item, including outputs appended since a possible commit.
+    if (server) result.push(original ? merge(original, item, server, sent) : server);
     else if (!original || !equal(original, item) || sent.length < attempted.length) result.push(item);
   }
   for (const item of latest.values()) {

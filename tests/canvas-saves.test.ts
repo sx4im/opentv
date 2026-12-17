@@ -562,3 +562,42 @@ test('ambiguous Undo asks before overwriting a deletion by another writer', asyn
   assert.match(prompts[0], /last save/i);
   assert.deepEqual(state.getActiveCanvas().nodes, []);
 });
+
+test('missing secure-context UUID support still enqueues and saves the edit', async t => {
+  const { useAppStore, api, canvasSaves } = await loadCanvasStore(t);
+  const doc = { projectId: 'p', id: 'a', name: 'Scene', revision: 'one', nodes: [], edges: [] };
+  useAppStore.setState({
+    activeProjectId: 'p', activeCanvasId: 'a', canvases: { 'p:a': doc },
+    bootstrapped: true, accountStatus: { signedIn: false }, projects: [{ id: 'p', rootDir: '/films' }],
+  });
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'crypto')!;
+  Object.defineProperty(globalThis, 'crypto', { configurable: true, value: {} });
+  t.after(() => Object.defineProperty(globalThis, 'crypto', original));
+  let saves = 0;
+  api.saveCanvas = async (_: string, canvas: CanvasDocument) => { saves++; return canvas; };
+  await useAppStore.getState().saveActiveCanvas();
+  assert.equal(canvasSaves.hasUnsavedChanges(), true);
+  assert.equal(await canvasSaves.flushAll(), true);
+  assert.equal(saves, 1);
+});
+
+test('keeping disk after a lost addition response preserves a background output on that node', async t => {
+  const { useAppStore, api, canvasSaves, ApiError } = await loadCanvasStore(t);
+  const a = { id: 'added', type: 'text', data: { prompt: 'hello' }, position: { x: 0, y: 0 } };
+  const latest = { ...a, data: { ...a.data, outputText: 'new result' } };
+  const base = { projectId: 'p', id: 'a', name: 'Scene', revision: 'one', nodes: [], edges: [] };
+  useAppStore.setState({ activeProjectId: 'p', activeCanvasId: 'a', canvases: { 'p:a': base } });
+  const state = useAppStore.getState();
+  window.confirm = () => false;
+  let attempts = 0;
+  api.getCanvas = async () => ({ ...base, revision: 'two', nodes: [latest] });
+  api.saveCanvas = async (_: string, doc: CanvasDocument) => {
+    if (!attempts++) throw new TypeError('response lost');
+    if (doc.revision === base.revision) throw new ApiError('conflict', 409);
+    return doc;
+  };
+  state.setNodes([a], true, true);
+  assert.equal(await canvasSaves.flushAll(), false);
+  assert.equal(await canvasSaves.flushAll(), true);
+  assert.deepEqual(state.getActiveCanvas().nodes, [latest]);
+});

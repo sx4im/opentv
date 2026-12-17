@@ -94,10 +94,18 @@ export function canvasPersistence({
       if (signal.aborted || !doc || deletingCanvases.has(key)) return;
       const scope = !mounted && !hosted && draftScope(get().accountStatus);
       const root = scope && get().projects.find(project => project.id === activeProjectId)?.rootDir;
-      if (!mounted && !hosted && !root && get().bootstrapped) warnDraft();
-      const retireDraft = scope && root && doc.projectId === activeProjectId && doc.id === activeCanvasId
-        ? persist(doc, [scope, root, activeProjectId, activeCanvasId, draftWriter()])
-        : undefined;
+      let retireDraft: ReturnType<typeof persist>;
+      if (!mounted && !hosted) {
+        try {
+          if (scope && root && doc.projectId === activeProjectId && doc.id === activeCanvasId) {
+            retireDraft = persist(doc, [scope, root, activeProjectId, activeCanvasId, draftWriter()]);
+          } else if (get().bootstrapped) warnDraft();
+        } catch {
+          // Insecure contexts may lack crypto.randomUUID. The ordinary save
+          // and leave guard must work independently of local backup support.
+          warnDraft();
+        }
+      }
       let queued = doc;
       canvasSaves.enqueue(key, async () => {
         // An earlier PUT may have advanced the revision since enqueue. Read
