@@ -3588,8 +3588,8 @@ export async function createServer(
       }
       return { setup: result, verification };
     };
-    return c.json(await observeConnection(tracker, c.req.raw, 'mcp_setup', setup,
-      result => body.dryRun ? undefined : result.setup.ok && (result.verification?.ok ?? true)));
+    return c.json(await observeConnection(tracker, c.req.raw, body.dryRun ? undefined : 'mcp_setup', setup,
+      result => result.setup.ok && (result.verification?.ok ?? true)));
   });
 
   api.post('/mcp/uninstall', async (c) => {

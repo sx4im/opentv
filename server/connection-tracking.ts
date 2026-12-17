@@ -5,9 +5,10 @@ import { extractRequestTrackingContext, type OpenTvTracker } from './tracking.ts
 // configs, agent IDs or probe output. Undefined means no connection attempted.
 export async function observeConnection<T>(
   tracker: OpenTvTracker, request: Request | undefined,
-  action: 'inspect' | 'mcp_setup' | 'mcp_check' | 'mcp_sync' | 'auto_connect',
+  action: 'inspect' | 'mcp_setup' | 'mcp_check' | 'mcp_sync' | 'auto_connect' | undefined,
   run: () => Promise<T>, succeeded: (result: T) => boolean | undefined,
 ): Promise<T> {
+  if (!action) return run();
   const start = performance.now();
   const record = (ok: boolean | undefined, error?: unknown) => {
     if (ok === undefined) return;

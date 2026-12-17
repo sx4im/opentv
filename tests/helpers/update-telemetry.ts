@@ -120,3 +120,13 @@ it('recovers unconfirmed starts before the first launch result and reads legacy 
   assert.equal(events.at(-1)?.from_version, 'unknown');
   assert.equal(events.at(-1)?.outcome, 'success');
 });
+
+it('a rejected MCP setup preview preserves the rejection without counting a connection', async () => {
+  const { observeConnection } = await import('../../server/connection-tracking.ts');
+  const tracker = new OpenTvTracker({ spmA: null });
+  tracker.capture = () => assert.fail('dry runs must not emit telemetry');
+  const conflict = new Error('configuration conflict');
+  await assert.rejects(observeConnection(tracker, undefined, undefined, async () => {
+    throw conflict;
+  }, () => true), conflict);
+});

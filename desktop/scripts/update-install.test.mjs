@@ -246,3 +246,23 @@ test('enterprise proxy disconnects preserve a verified Mac download for the next
     assert.equal(downloads, 1);
   }
 });
+
+test('an ineligible Mac still checks the mandatory floor without arming or downloading', async () => {
+  const prompts = [];
+  const updater = Object.assign(new EventEmitter(), {
+    async checkForUpdates() {
+      assert.equal(this.autoDownload, false);
+      assert.equal(this.autoInstallOnAppQuit, false);
+      return { isUpdateAvailable: true, updateInfo: { version: '0.1.4', minVersion: '0.1.3' } };
+    },
+  });
+  const updates = createDesktopUpdates({
+    packaged: true, platform: 'darwin', currentVersion: '0.1.2', signed: async () => true,
+    macLocation: async () => 'volume', load: async () => updater,
+    required: async (target, ready, url) => { prompts.push([target, ready, url]); },
+  });
+  await updates.check('scheduled');
+  assert.equal(updates.mandatory, true);
+  assert.deepEqual(prompts, [['0.1.4', false, 'https://releases.open-design.ai/opentv/desktop/stable/latest/OpenDesign-TV-mac-' + process.arch + '.dmg']]);
+  assert.equal(updates.staged, undefined);
+});
