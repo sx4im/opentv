@@ -1,3 +1,4 @@
+import type { MacLocation } from './macInstall.ts';
 import type { AppUpdater, Logger } from 'electron-updater';
 import { feedUrl, manualInstaller, requiresUpdate, trustedUpdateUrl, validPayload, type UpdateChannel } from './updatePolicy.ts';
 import { once } from 'node:events';
@@ -14,7 +15,7 @@ export { notificationErrorCategory };
 
 type Report = (event: UpdateEvent) => void;
 
-function updateErrorCategory(error: unknown): UpdateErrorCategory {
+export function updateErrorCategory(error: unknown): UpdateErrorCategory {
   const { code, message, statusCode } = (error ?? {}) as NodeJS.ErrnoException & { statusCode?: number };
   const detail = `${code ?? ''} ${typeof error === 'string' ? error : message ?? ''}`;
   if (/checksum|sha(?:2|256|512).*mismatch|digest mismatch/i.test(detail)) return 'checksum';
@@ -55,7 +56,7 @@ interface InstallTracking {
 }
 
 type InstallPreparation =
-  | { status: 'ready' | 'withdrawn' }
+  | { status: 'ready' | 'withdrawn' | 'move' }
   | { status: 'offline' | 'failed'; error: unknown };
 
 export function createShutdown(
@@ -196,7 +197,7 @@ async function verifyMacUpdate(native: UpdateOptions['nativeMacUpdater']) {
   }
 }
 
-type UpdateNotice = 'development' | 'unsupported' | 'current' | 'failed' | 'download' | 'open';
+type UpdateNotice = 'move' | 'development' | 'unsupported' | 'current' | 'failed' | 'download' | 'open';
 
 interface UpdateOptions {
   logger?: Logger;
@@ -219,6 +220,7 @@ interface UpdateOptions {
   platform?: NodeJS.Platform;
   arch?: NodeJS.Architecture;
   env?: NodeJS.ProcessEnv;
+  macLocation?: () => Promise<MacLocation>;
   random?: () => number;
   signed?: () => Promise<boolean>;
   load?: () => Promise<Updater>;
@@ -226,7 +228,7 @@ interface UpdateOptions {
 
 export function createDesktopUpdates({
   packaged, channel = 'stable', currentVersion = '', invalidated, changed, required, userData, promptRelease, openExternal, confirmRestart, restartAndInstall, notify,
-  showReady, nativeMacUpdater, report, logger, random = Math.random,
+  showReady, nativeMacUpdater, report, logger, macLocation, random = Math.random,
   platform = process.platform, arch = process.arch, env = process.env, signed = hasDeveloperId,
   load = async () => {
     const { autoUpdater } = (await import('electron-updater')).default;
@@ -299,6 +301,7 @@ export function createDesktopUpdates({
       if (!fresh.isUpdateAvailable || fresh.updateInfo.version !== downloaded || payloadIdentity(fresh.updateInfo) !== payloads) {
         return { status: 'withdrawn' };
       }
+      if (platform === 'darwin' && macLocation && await macLocation() !== 'applications') return { status: 'move' };
       if (platform === 'darwin' && !await verifyMacUpdate(nativeMacUpdater)) return { status: 'withdrawn' };
       ready.autoInstallOnAppQuit = true;
       armed = true;
@@ -375,6 +378,10 @@ export function createDesktopUpdates({
     const canInstall = (platform === 'darwin' && await (developerId ??= signed())) || (platform === 'win32' && !portable);
     if (!canInstall && !portable && !(platform === 'linux' && env.APPIMAGE)) return 'unsupported';
 
+    if (platform === 'darwin' && macLocation && await macLocation() !== 'applications') {
+      if (downloaded) invalidate();
+      return 'move';
+    }
     const check = { trigger, metadata_only: !canInstall || Boolean(downloaded) };
     report?.({ type: 'check_started', ...check });
     let result;
@@ -497,6 +504,7 @@ export function createDesktopUpdates({
       })
       .catch(() => 'failed' as const)
       .then(notice => {
+        if (notice === 'move' && source === 'startup') return notify(notice);
         if (manual && notice) return notify(notice);
       })
       .finally(() => {

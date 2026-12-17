@@ -16,8 +16,9 @@ import type { DesktopAppInfo, DesktopMenuAction, DesktopPlatform } from './prelo
 import { parseUiLocale, type UiLocale } from '../../shared/ui-preferences.ts';
 import { isAllowedExternalUrl } from '../../shared/external-urls.ts';
 import { updateReadiness, type UpdateChannel } from './updatePolicy.ts';
-import { createDesktopUpdates, createShutdown } from './updates.ts';
 import { prepareInstallUnlessRelaunching, stopThenRelaunch, type PendingRelaunch } from './relaunch.ts';
+import { desktopTargetRoute, parseOpenTargetArgs, type DesktopOpenTarget, consumeRelaunchRoute, saveRelaunchRoute } from './relaunchRoute.ts';
+import { createDesktopUpdates, createShutdown, updateErrorCategory } from './updates.ts';
 import { ownsUpdateProtocol, toastRequest, updateProtocolFor } from './windowsUpdateToast.ts';
 import { createDesktopTracker } from './desktopTracking.ts';
 import { createSessionHealth } from './sessionHealth.ts';
@@ -114,57 +115,7 @@ const inventory = createInventory({
   runtime: resolveRuntimeStatePath(),
 });
 
-interface DesktopOpenTarget {
-  projectId?: string;
-  canvasId?: string;
-  view?: string;
-}
-
-function parseOpenTargetArgs(argv: readonly string[]): DesktopOpenTarget | null {
-  let projectId: string | undefined;
-  let canvasId: string | undefined;
-  let view: string | undefined;
-  for (let i = 0; i < argv.length; i++) {
-    const token = argv[i];
-    if (token === '--open-project' && argv[i + 1]) {
-      projectId = argv[++i];
-    } else if (token?.startsWith('--open-project=')) {
-      projectId = token.slice('--open-project='.length);
-    } else if (token === '--open-canvas' && argv[i + 1]) {
-      canvasId = argv[++i];
-    } else if (token?.startsWith('--open-canvas=')) {
-      canvasId = token.slice('--open-canvas='.length);
-    } else if (token === '--open-view' && argv[i + 1]) {
-      view = argv[++i];
-    } else if (token?.startsWith('--open-view=')) {
-      view = token.slice('--open-view='.length);
-    }
-  }
-  if (!projectId && !view) return null;
-  return {
-    ...(projectId ? { projectId } : {}),
-    ...(canvasId ? { canvasId } : {}),
-    ...(view ? { view } : {}),
-  };
-}
-
-function desktopTargetRoute(target: DesktopOpenTarget): string {
-  if (target.projectId) {
-    const base = `/projects/${encodeURIComponent(target.projectId)}/canvas`;
-    return target.canvasId ? `${base}/${encodeURIComponent(target.canvasId)}` : base;
-  }
-  const viewPaths: Record<string, string> = {
-    home: '/',
-    projects: '/projects',
-    assets: '/assets',
-    plugins: '/plugins',
-    featured: '/featured',
-    settings: '/settings/providers',
-    canvas: '/',
-  };
-  return target.view && Object.hasOwn(viewPaths, target.view) ? viewPaths[target.view] : '/';
-}
-
+let relaunchRoute = consumeRelaunchRoute(profile, app.getVersion());
 let pendingOpenTarget: DesktopOpenTarget | null = parseOpenTargetArgs(initialArgs);
 
 const timing = startupTiming();
@@ -338,12 +289,18 @@ shutdown = createShutdown(
   () => app.quit(),
   reason => {
     const t = strings();
-    const detail = reason === 'withdrawn' ? t.withdrawn : reason === 'offline' ? t.offline :
+    const detail = reason === 'move' ? t.move : reason === 'withdrawn' ? t.withdrawn : reason === 'offline' ? t.offline :
       reason === 'failed' ? t.verificationFailed : t.installFailed;
     dialog.showErrorBox('OpenDesign TV', detail);
   },
   {
-    report: event => updateTracking?.report(event),
+    report(event) {
+      if (event.type === 'install_started' && event.mode === 'restart' && mainWindow && !mainWindow.isDestroyed()) {
+        const url = mainWindow.webContents.getURL();
+        if (isUiUrl(url, sidecarAppUrl)) saveRelaunchRoute(profile, event.target, new URL(url).pathname);
+      }
+      updateTracking?.report(event);
+    },
     flush: () => updateTracking?.flush(),
     staged: () => relaunchAfterStop ? undefined : updates?.staged,
   },
@@ -671,7 +628,7 @@ function installMenu(): void {
   const checkItem = {
     label: t.check,
     enabled: app.isPackaged && updateChannel !== 'none',
-    click: () => { void checkForUpdates()?.catch(() => {}); },
+    click: () => { void checkForUpdates()?.catch(() => diagnostics.logger.log('updater', 'warn', 'check_failed')); },
   };
   const template: Array<Record<string, unknown>> = [
     ...(platform === 'darwin'
@@ -843,7 +800,9 @@ async function createMainWindow(preferences: typeof startupPreferences, initial:
     initialUrl(origin) {
       const target = pendingOpenTarget;
       pendingOpenTarget = null;
-      return target ? new URL(desktopTargetRoute(target), origin).href : origin;
+      const route = target ? desktopTargetRoute(target) : !pending.length && relaunchRoute;
+      relaunchRoute = undefined;
+      return route ? new URL(route, origin).href : origin;
     },
     launch: initial ? {
       sidecarReady: () => health?.sidecarReady(),
@@ -914,6 +873,11 @@ app.on('second-instance', (_event, argv, cwd, data) => {
 app.on('window-all-closed', () => {
   if (platform !== 'darwin') {
     app.quit();
+  } else if (updates?.staged && !shutdown.active && !startupFailed) {
+    const target = updates.staged.target;
+    void updateReadiness(sidecar.origin).then(state => {
+      if (state === 'idle' && !mainWindow && !pending.length && updates.staged?.target === target) void shutdown.quit();
+    });
   }
 });
 
@@ -977,6 +941,7 @@ function createUpdates() {
 
   return createDesktopUpdates({
     logger: diagnostics.logger.updater,
+    macLocation: async () => (await import('./macInstall.ts')).macInstallEligibility(process.execPath, () => (app as typeof app & { isInApplicationsFolder(): boolean }).isInApplicationsFolder()),
     report(event) {
       diagnostics.logger.log('updater', 'error_category' in event ? 'warn' : 'info', event.type, {
         outcome: 'outcome' in event ? event.outcome : undefined,
@@ -1038,6 +1003,7 @@ function createUpdates() {
       if (shutdown.active) return;
       const t = strings();
       const details = {
+        move: t.move,
         current: t.current(app.getVersion()),
         development: t.development,
         unsupported: t.unsupported,
@@ -1145,6 +1111,9 @@ void app.whenReady().then(async () => {
   if (platform !== 'win32') powerMonitor.on('shutdown', () => health?.end());
   app.setName('OpenDesign TV');
 
+  if (platform === 'darwin') autoUpdater.on('error', error => {
+    diagnostics.logger.log('updater', 'warn', 'native_error', { category: updateErrorCategory(error) });
+  });
   updates = createUpdates();
   diagnostics.ready();
   registerIpc();

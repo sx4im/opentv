@@ -1,5 +1,7 @@
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import assert from 'node:assert/strict';
-import { EventEmitter } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { test } from 'node:test';
 import { createDesktopUpdates, createShutdown } from '../src/updates.ts';
 
@@ -80,7 +82,7 @@ test('each four-hour poll draws fresh jitter up to fifteen minutes either way', 
   stop();
 });
 
-export function installTests({ nsisFixture }) {
+export function installTests({ nsisFixture, readyFixture, readyOffer, tick, desktopFixture }) {
   test('offline quit disarms NSIS within three seconds without losing the package or claiming installation', async t => {
     const fixture = await nsisFixture(t);
     const { updates, events, updater, calls } = fixture;
@@ -104,4 +106,80 @@ export function installTests({ nsisFixture }) {
     assert.ok(!events.some(e => e.type === 'install_started'));
   });
 
+  test('Mac checks installation eligibility before staging and again before native handoff', async () => {
+    const { macInstallEligibility } = await import('../src/macInstall.ts');
+    const ok = async () => {};
+    for (const [dir, inApplications, expected] of [
+      ['/Applications/中文 路径', true, 'applications'], ['/Users/me/Applications', true, 'applications'],
+      ['/Volumes/OpenDesign TV', false, 'volume'], ['/private/var/AppTranslocation/id/d', false, 'translocated'],
+      ['/Users/me/Downloads', false, 'outside'],
+    ]) {
+      assert.equal(await macInstallEligibility(dir + '/OpenDesign TV.app/Contents/MacOS/OpenTV', () => inApplications, ok), expected);
+    }
+    for (const code of ['EROFS', 'EACCES']) {
+      assert.equal(await macInstallEligibility('/Applications/Studio.app/Contents/MacOS/OpenTV', () => true,
+        async dir => { if (dir === '/Applications') throw Object.assign(new Error(), { code }); }), 'read_only');
+    }
+    let location = 'outside';
+    const notices = [];
+    const native = new EventEmitter();
+    const updater = Object.assign(new EventEmitter(), { async checkForUpdates() { return readyOffer; } });
+    const updates = createDesktopUpdates({
+      packaged: true, platform: 'darwin', signed: async () => true, macLocation: async () => location,
+      nativeMacUpdater: native, load: async () => updater, notify: async value => notices.push(value), showReady() {},
+    });
+    await updates.check('manual');
+    assert.deepEqual(notices, ['move']);
+    assert.equal(updates.staged, undefined);
+    location = 'applications';
+    await updates.check('startup');
+    assert.ok(updates.staged);
+    location = 'read_only';
+    assert.equal((await updates.prepareInstall()).status, 'move');
+    assert.equal(updater.autoInstallOnAppQuit, false);
+  });
+
+  test('native Mac errors are handled before updater load, without logging error text', async t => {
+    const f = await readyFixture(t, 'darwin', 'unsupported');
+    f.native.emit('error', new Error('ENOSPC /Users/Secret'));
+    const log = await readFile(path.join(f.logs, 'updater.log'), 'utf8');
+    assert.match(log, /native_error.*disk/);
+    assert.doesNotMatch(log, /Secret/);
+  });
+
+  test('closing the last Mac window only installs an idle staged update and respects reopen', async t => {
+    for (const state of ['idle', 'busy', 'unavailable', 'reopened']) {
+      const f = await readyFixture(t, 'darwin', 'unsupported', { readiness: [state === 'reopened' ? 'idle' : state] });
+      f.result.resolve(readyOffer);
+      await f.updates.check('startup');
+      const closed = once(f.window, 'closed');
+      f.window.close();
+      await closed;
+      f.app.emit('window-all-closed');
+      if (state === 'reopened') f.app.emit('activate');
+      await tick();
+      await tick();
+      assert.equal(f.actions.includes('quit'), state === 'idle', state);
+      assert.equal(f.actions.includes('stop'), state === 'idle', state);
+      assert.ok(f.actions.includes('save'));
+    }
+  });
+
+  test('update restart restores only the saved canvas path once and respects explicit CLI targets', async t => {
+    for (const explicit of [false, true]) {
+      const f = await readyFixture(t, 'darwin', 'unsupported');
+      const route = '/projects/' + encodeURIComponent('中文 project') + '/canvas/c1';
+      f.event.sender.mainFrame.url = 'http://localhost' + route + '?token=private#hash';
+      f.result.resolve(readyOffer);
+      await f.updates.check('startup');
+      await tick();
+      await f.bridge.updateReadyAction('restart', '0.1.1', 'settings');
+      await tick();
+      const startup = { previousHome: f.home, version: '0.1.1', argv: explicit ? ['exe', '--open-project', 'other'] : [] };
+      const relaunch = await desktopFixture(t, 'darwin', false, 'unsupported', {}, 'system', startup);
+      assert.equal(relaunch.navigations.at(-1), 'http://localhost' + (explicit ? '/projects/other/canvas' : route));
+      const again = await desktopFixture(t, 'darwin', false, 'unsupported', {}, 'system', { ...startup, argv: [] });
+      assert.equal(again.navigations.at(-1), 'http://localhost/');
+    }
+  });
 }

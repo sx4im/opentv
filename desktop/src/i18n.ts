@@ -1,3 +1,4 @@
+import installMessages from './install-messages.json' with { type: 'json' };
 import type { UiLocale } from '../../shared/ui-preferences.ts';
 
 export type NativeLocale = Exclude<UiLocale, 'system'>;
@@ -94,6 +95,7 @@ export const nativeStrings = {
     help: 'Help',
     current: (value: string) => `Current version: ${value}`,
     development: 'Development builds cannot check for updates.',
+    move: installMessages['en-US'],
     unsupported: 'This installation does not support update checks.',
     failed: 'Could not retrieve version information. Check your connection and try again.',
     download: 'Could not download the update. Try again later.',
@@ -192,6 +194,7 @@ export const nativeStrings = {
     help: '帮助',
     current: (value: string) => `当前版本 ${value}`,
     development: '开发版不支持检查更新。',
+    move: installMessages['zh-CN'],
     unsupported: '此安装方式不支持检查更新。',
     failed: '无法获取版本信息。请检查网络连接后重试。',
     download: '无法下载更新。请稍后重试。',
@@ -290,6 +293,7 @@ export const nativeStrings = {
     help: 'ヘルプ',
     current: (value: string) => `現在のバージョン ${value}`,
     development: '開発版ではアップデートを確認できません。',
+    move: installMessages['ja-JP'],
     unsupported: 'このインストール方法ではアップデートを確認できません。',
     failed: 'バージョン情報を取得できません。ネットワーク接続を確認してもう一度お試しください。',
     download: 'アップデートをダウンロードできません。後でもう一度お試しください。',
@@ -388,6 +392,7 @@ export const nativeStrings = {
     help: '도움말',
     current: (value: string) => `현재 버전 ${value}`,
     development: '개발 버전에서는 업데이트를 확인할 수 없습니다.',
+    move: installMessages['ko-KR'],
     unsupported: '이 설치 방식에서는 업데이트 확인을 지원하지 않습니다.',
     failed: '버전 정보를 가져올 수 없습니다. 네트워크 연결을 확인한 후 다시 시도해 주세요.',
     download: '업데이트를 다운로드할 수 없습니다. 나중에 다시 시도해 주세요.',

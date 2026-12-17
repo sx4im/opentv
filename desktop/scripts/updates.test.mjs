@@ -24,7 +24,7 @@ import JSZip from 'jszip';
 import { guardCanvasLeave } from '../src/canvasLeave.ts';
 import { DesktopSidecarManager, resolveSidecarRuntimeBinary } from '../src/sidecar.ts';
 import { feedUrl, manualInstaller, requirePublisher, requiresUpdate, trustedUpdateUrl, updateReadiness, validPayload } from '../src/updatePolicy.ts';
-import { createDesktopUpdates, createShutdown, notificationErrorCategory } from '../src/updates.ts';
+import { createDesktopUpdates, createShutdown, updateErrorCategory as requireUpdateCategory, notificationErrorCategory } from '../src/updates.ts';
 import { createUpdateBanner } from '../src/updateBanner.ts';
 import { prepareInstallUnlessRelaunching } from '../src/relaunch.ts';
 import { ownsUpdateProtocol, toastRequest } from '../src/windowsUpdateToast.ts';
@@ -832,7 +832,7 @@ describe('desktop update entry points', () => {
             startup.quit?.resolve();
           }
         },
-        getLocale: () => zh ? 'zh-CN' : 'en-US', getVersion: () => '0.1.0',
+        getLocale: () => zh ? 'zh-CN' : 'en-US', getVersion: () => startup.version ?? '0.1.0',
         getPath(key) { assert.ok(paths.has(key), key); return paths.get(key); },
         setPath(key, value) {
           assert.ok(statSync(value).isDirectory(), key);
@@ -979,9 +979,9 @@ describe('desktop update entry points', () => {
         }
       } },
       './updates.ts': {
-        createShutdown,
+        createShutdown, updateErrorCategory: requireUpdateCategory,
         createDesktopUpdates: options => updates = createDesktopUpdates({
-          ...options, platform, env: { APPIMAGE: 'app' }, signed: async () => true, load: async () => updater,
+          ...options, macLocation: async () => 'applications', platform, env: { APPIMAGE: 'app' }, signed: async () => true, load: async () => updater,
         }),
       },
     };
@@ -1995,7 +1995,7 @@ describe('desktop update entry points', () => {
       assert.ok(f.reports.some(event => event.type === 'install_started' && event.mode === 'quit'), platform);
     }
   });
-  installTests({ nsisFixture });
+  installTests({ nsisFixture, readyFixture, readyOffer, tick, desktopFixture });
 
   test('the in-app ready notice appears without notification permission and survives Later in Settings', async t => {
     for (const [platform, notification] of [['darwin', 'unsupported'], ['win32', 'failed'], ['darwin', 'show'], ['win32', 'silent']]) {
