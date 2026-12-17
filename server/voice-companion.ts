@@ -1163,9 +1163,9 @@ async function probeVoiceService(endpoint: string, kind: 'transcription' | 'stre
   if (kind === 'stream') return route.ok || route.status === 426;
   if (kind === 'health') return route.ok;
   const isHtml = (response: Response) => /text\/html|application\/xhtml/i.test(response.headers.get('content-type') ?? '');
-  // Some POST-only routers use 404 for unknown methods. On explicit start
+  // A GET can hit a catch-all or return 404 on a POST-only router. On start
   // only, check for missing-input validation without sending audio or following redirects.
-  if (starting && route.status === 404) {
+  if (starting && (route.status === 404 || (route.ok && !isHtml(route)))) {
     const check = await request(endpoint, { method: 'POST', signal, redirect: 'error' });
     if (isHtml(check)) return false;
     if ([400, 415, 422].includes(check.status)) return true;
