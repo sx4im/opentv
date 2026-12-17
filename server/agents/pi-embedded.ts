@@ -190,7 +190,8 @@ async function responseError(response: Response, account: boolean): Promise<Agen
   if (response.status === 429 || response.status === 503) {
     return new AgentTurnError('rate_limited', error.message);
   }
-  return new AgentTurnError('model_unavailable', 'Model request failed (HTTP ' + response.status + ').');
+  return Object.assign(new AgentTurnError('model_unavailable', 'Model request failed (HTTP ' + response.status + ').'),
+    { policyCategory: error.policyCategory });
 }
 
 function summary(result: { content?: Array<{ type: string; text?: string }> }, maxLen = 400): string {

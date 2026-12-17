@@ -1054,6 +1054,7 @@ export class OpenTvTracker extends OpenTvTrackingClient {
   }
 
   trackTurnFinished(input: {
+    ttftMs?: number;
     workId?: string;
     chatId?: string;
     turnId?: string;
@@ -1082,6 +1083,7 @@ export class OpenTvTracker extends OpenTvTrackingClient {
         ...(input.chatId ? { chat_id: input.chatId } : {}),
         ...(input.turnId ? { turn_id: input.turnId } : {}),
         agent_id: input.agentId || 'opentv-native',
+        ...(input.ttftMs !== undefined ? { ttft_ms: input.ttftMs } : {}),
         ...(input.mode ? { agent_mode: input.mode } : {}),
         ...(modelId ? { model_id: modelId } : {}),
         ...(input.billingRoute ? { billing_route: input.billingRoute } : {}),
@@ -1096,9 +1098,7 @@ export class OpenTvTracker extends OpenTvTrackingClient {
           : {}),
         ...(input.isWorkModified !== undefined ? { is_work_modified: input.isWorkModified } : {}),
         ...(input.hadChoiceCard !== undefined ? { had_choice_card: input.hadChoiceCard } : {}),
-        ...(input.hadApprovalCard !== undefined
-          ? { had_approval_card: input.hadApprovalCard }
-          : {}),
+        ...(input.hadApprovalCard !== undefined ? { had_approval_card: input.hadApprovalCard } : {}),
         duration_ms: Math.max(0, Math.round(input.durationMs)),
         outcome: input.outcome,
         ...(input.outcome !== 'success' && input.error !== undefined

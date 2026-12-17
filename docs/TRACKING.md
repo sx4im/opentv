@@ -205,7 +205,9 @@ OpenDesign TV 的默认站点标识为 `spmA=9`，配置见 [`shared/tracking-co
 ### 4.5 服务端与 MCP 终态事件私参
 
 - **统一错误分类 `error_category`**：由 [`classifyTrackingError`](../shared/tracking-config.ts) 优先解析结构化错误对象（`billing.code`、`authExpired`、`status`、`code`），闭集枚举为：
-  `insufficient_balance | tier_limit_exceeded | auth_expired | cancelled | timeout | auth | rate_limit | media_tool | not_found | validation | network | runtime | unknown`（绝不传原始异常文本或 stderr）。
+  `insufficient_balance | tier_limit_exceeded | auth_expired | cancelled | timeout | auth | rate_limit | media_tool | not_found | validation | network | runtime | input_policy_rejected | output_policy_rejected | content_policy | unknown`（绝不传原始异常文本或 stderr）。
+
+- 策略拒绝互斥归类。输入提示词或素材命中 `input_policy`、`InputImageSensitiveContentDetected.*` 等记为 `input_policy_rejected`，生成结果命中对应 Output 码记为 `output_policy_rejected`。只有通用审核信号或两侧同时出现时记为 `content_policy`。
 
 - **`account_sign_in_result`**
   - `source_product`: 固定 `'opentv'`；`source_detail`: 固定 `'opentv_studio_login'`
@@ -245,6 +247,7 @@ OpenDesign TV 的默认站点标识为 `spmA=9`，配置见 [`shared/tracking-co
   - `model_id` / `billing_route`: 归一化 Agent 模型与计费通道
   - `tool_call_count` / `tool_failure_count` / `attachment_count`: 轮次工具与附件统计
   - `is_work_modified` / `had_choice_card` / `had_approval_card`: 是否实际修改画布/文件、是否产出选择卡或审批卡
+  - `ttft_ms` 从轮次执行开始至首个非空白助手正文增量（整数毫秒），排除排队，不计思考增量。无流式正文时省略。
   - `duration_ms`: 轮次实际执行耗时（不含排队等待）；`outcome`: `'success' | 'failure' | 'cancelled'`（用户主动停止记 `outcome: 'cancelled'` 且 `error_category: 'cancelled'`）；`error_category`: 仅非 `success` 时上报
 - **`feedback_submitted`**
   - `submission_id`: 每次提交生成的 UUID v4；`feedback_id`: `<chat_id>:<turn_id>`；`feedback_scene`: 固定 `'turn'`

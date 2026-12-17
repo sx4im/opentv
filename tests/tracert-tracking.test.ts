@@ -1,3 +1,4 @@
+import type { MockCollectorBatch, MockCollectorHandle } from './helpers/collector-types.ts';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -72,38 +73,6 @@ const WEB_DIST_DIR = path.join(REPO_ROOT, 'web', 'dist');
 const CHROME_PATH =
   process.env.CHROME_PATH ||
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-
-interface MockCollectorBatch {
-  schema_version: number;
-  spmA: string | number;
-  batch: Array<{
-    id: string;
-    type: string;
-    event?: string;
-    identity?: {
-      anonymous_id?: string | null;
-      user_id?: string | null;
-      session_id?: string | null;
-      device_id?: string | null;
-    };
-    context?: {
-      environment?: string;
-      app_version?: string;
-      sdk?: { name?: string; version?: string };
-      page?: { path?: string; url?: string };
-      attribution?: Record<string, unknown>;
-    };
-    properties?: Record<string, unknown>;
-  }>;
-}
-
-interface MockCollectorHandle {
-  url: string;
-  batches: MockCollectorBatch[];
-  events: MockCollectorBatch['batch'];
-  reset: () => void;
-  close: () => Promise<void>;
-}
 
 async function startMockCollector(): Promise<MockCollectorHandle> {
   const batches: MockCollectorBatch[] = [];
@@ -1409,7 +1378,12 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     t.mock.method(handle.providers, 'listModels', async () => []);
     t.mock.method(handle.providers, 'generateText', async (req: unknown) => {
       requests.push(req);
-      if (requests.length === 1) await first.promise;
+      if (requests.length === 1) {
+        await first.promise;
+        const stream = req as { onDelta(text: string): Promise<void> };
+        await stream.onDelta('first');
+        await stream.onDelta(' second');
+      }
       if (requests.length === 2) throw new Error('timeout PRIVATE_PROVIDER_ERROR');
       if (requests.length === 5) {
         (req as { signal: AbortSignal }).signal.addEventListener('abort', () => manual.resolve(), { once: true });
@@ -1443,6 +1417,10 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     assert.equal((await post('/turn', 'stale', { expectedRevision: 'old' })).status, 409);
     await handle.tracker.flush();
     const all = turns();
+    const streamed = all.find(e => e.identity?.session_id === 'trace-first')?.properties;
+    assert.ok(Number.isInteger(streamed?.ttft_ms) && Number(streamed?.ttft_ms) >= 0 &&
+      Number(streamed?.ttft_ms) <= Number(streamed?.duration_ms));
+    assert.ok(all.filter(e => e.properties !== streamed).every(e => !('ttft_ms' in (e.properties ?? {}))));
     assert.equal(all.length, 3);
     for (const [id, outcome, mode] of [['first', 'success', 'plan'], ['second', 'failure', 'auto'], ['blocking', 'success', 'auto']]) {
       const event = all.find(e => e.identity?.session_id === 'trace-' + id);

@@ -1,3 +1,4 @@
+import { contentPolicyCategory } from '../../shared/content-policy.ts';
 import { LOGIN_TIMEOUT_MS, safeAuthorizationUrl, type LoginError, type AuthStage } from '../../shared/account-login.ts';
 import { loginFields, type PendingLoginState, type Reauthorization, reauthSatisfied, verifyKeptRuntime, VelaLoginProgress } from './vela-login.ts';
 import { DesktopAccount, desktopAccountDir } from './desktop-account.ts';
@@ -2614,6 +2615,7 @@ export class VideoSubmissionUnknownError extends Error {
 }
 
 export class OpenDesignMediaError extends Error {
+  readonly policyCategory?: string;
   readonly limitCode?: MediaLimit;
   readonly status: number;
   readonly retryAfterMs?: number;
@@ -2628,7 +2630,8 @@ export class OpenDesignMediaError extends Error {
     retryAfterMs?: number,
   ) {
     const limit = status === 429 ? mediaLimitCode(errText) : undefined;
-    const blocked = status === 403 && /content[_ -]?(policy|filter|moderation)|input[_ -]?policy|sensitive[_ -]?content|safety[_ -]?(check|filter|violation)|moderation_blocked/i.test(errText);
+    const policy = contentPolicyCategory(errText);
+    const blocked = status === 403 && policy;
     const code = status === 402 ? 'insufficient_balance' : status === 403 && !blocked ? 'tier_limit_exceeded' : limit;
     const requiredCredits = status === 402 ? /required\s+credits\s*[:=]\s*(\d+)/i.exec(errText)?.[1] : undefined;
     const baseMessage = mediaLimitMessage(code, false);
@@ -2645,6 +2648,7 @@ export class OpenDesignMediaError extends Error {
             : `OpenDesign ${modality} submission state is unknown (HTTP 409 request_state_unknown). Check workspace orders before retrying to avoid duplicate charges. 云端提交状态未知，请先核对工作区订单再决定是否重试，避免重复扣费。`
           : `OpenDesign ${modality} submit HTTP ${status}: ${errText.slice(0, 300)}`;
     super(message);
+    this.policyCategory = policy;
     this.limitCode = limit;
     this.status = status;
     this.retryAfterMs = retryAfterMs;
@@ -2693,19 +2697,10 @@ export function createOpenDesignTaskFailureError(
   ) {
     return new OpenDesignMediaError(modality, 403, detail);
   }
-  if (
-    rawCode === 'unauthorized' ||
-    rawCode === 'auth_expired' ||
-    rawCode === 'invalid_token' ||
-    rawCode === 'token_expired'
-  ) {
+  if (['unauthorized', 'auth_expired', 'invalid_token', 'token_expired'].includes(rawCode)) {
     return new OpenDesignMediaError(modality, 401, detail);
   }
-  if (
-    rawCode === 'rate_limited' ||
-    rawCode === 'rate_limit_exceeded' ||
-    rawCode === 'too_many_requests'
-  ) {
+  if (['rate_limited', 'rate_limit_exceeded', 'too_many_requests'].includes(rawCode)) {
     return new OpenDesignMediaError(modality, 429, detail);
   }
   return new Error(`OpenDesign task ${taskStatus}: ${rawSerialized}${taskRef ?? ''}`);

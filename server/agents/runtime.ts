@@ -247,6 +247,7 @@ export class StaleAgentSelectionError extends Error {}
 export class AgentTurnNotSavedError extends Error {}
 
 type TurnReporter = (result: {
+  ttftMs?: number;
   workId: string;
   chatId: string;
   turnId: string;
@@ -4988,6 +4989,7 @@ ${choiceHint}
     const turn = { ...session, mode: context.guard.binding.mode };
     const { agentId, mode } = turn;
     let turnError: unknown;
+    let ttftMs: number | undefined;
     const native = agentId === NATIVE_AGENT_ID;
     const messageId = input.receiptId || 'msg-' + randomUUID();
     const sessionId = session.id;
@@ -5100,6 +5102,7 @@ ${choiceHint}
       },
       onMessageDelta: async (id, delta, phase) => {
         if (blocked()) return;
+        if (delta.trim() && !abortController.signal.aborted) ttftMs ??= Math.max(0, Date.now() - turnStartedAt);
         const existing = session.messages.find((m) => m.id === id);
         const rawText = `${rawMessageTexts.get(id) ?? existing?.content ?? ''}${delta}`;
         rawMessageTexts.set(id, rawText);
@@ -5463,11 +5466,8 @@ ${choiceHint}
       try {
         const cancelled = abortController.signal.aborted || session.state === 'cancelled';
         const activeEntry = this.activeRuns.get(runKey(projectId, sessionId));
-        const outcome: 'success' | 'failure' | 'cancelled' = cancelled
-          ? 'cancelled'
-          : (session.state === 'idle' || session.state === 'waiting')
-            ? 'success'
-            : 'failure';
+        const completed = session.state === 'idle' || session.state === 'waiting';
+        const outcome = cancelled ? 'cancelled' : completed ? 'success' : 'failure';
         const parsedModel = parseAgentModelTracking(lastAssistantMessage?.modelId ?? turn.modelId);
         const toolFailureCount = turnToolCalls.filter((item) => item.status === 'error').length;
         const isWorkModified =
@@ -5489,7 +5489,7 @@ ${choiceHint}
           hadChoiceCard: Boolean(lastAssistantMessage?.choiceCard),
           hadApprovalCard: Boolean(activeEntry?.hadApproval),
           outcome,
-          durationMs: Date.now() - turnStartedAt,
+          durationMs: Date.now() - turnStartedAt, ttftMs,
           error: cancelled ? 'cancelled' : turnError,
         });
       } catch {

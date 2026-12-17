@@ -1,3 +1,4 @@
+import { trackingPolicy, type TrackingError } from './content-policy.ts';
 /**
  * Shared Tracert tracking configuration, validation, and sanitization helpers.
  * Strictly erasable TypeScript with zero Node-only imports so both server and web can share it.
@@ -721,13 +722,7 @@ export function classifyTrackingError(error: unknown): string {
     return 'validation';
   }
   if (error && typeof error === 'object') {
-    const rec = error as {
-      code?: unknown;
-      status?: unknown;
-      statusCode?: unknown;
-      authExpired?: unknown;
-      billing?: { code?: unknown };
-    };
+    const rec = error as TrackingError;
     const billingCode = typeof rec.billing?.code === 'string' ? rec.billing.code.toLowerCase() : '';
     const errCode = typeof rec.code === 'string' ? rec.code.toLowerCase() : '';
     const status = typeof rec.status === 'number' ? rec.status : typeof rec.statusCode === 'number' ? rec.statusCode : undefined;
@@ -742,10 +737,14 @@ export function classifyTrackingError(error: unknown): string {
     }
     if (errCode === 'aborted' || errCode === 'cancelled') return 'cancelled';
     if (errCode === 'rate_limited' || status === 429) return 'rate_limit';
+    const policy = trackingPolicy(error);
+    if (policy) return policy;
     if (status === 403) return 'tier_limit_exceeded';
   }
   const message = (error instanceof Error ? error.message : String(error ?? '')).toLowerCase();
   if (!message) return 'unknown';
+  const policy = typeof error === 'string' && trackingPolicy(error);
+  if (policy) return policy;
   if (message.includes('abort') || message.includes('cancel')) return 'cancelled';
   if (message.includes('timeout') || message.includes('timed out')) return 'timeout';
   if (message.includes('insufficient_balance') || message.includes('insufficient balance') || message.includes('402')) {

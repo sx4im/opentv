@@ -1,3 +1,4 @@
+import { contentPolicyCategory } from '../../shared/content-policy.ts';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { safeRechargeUrl, type LinkBilling } from '../../shared/link-billing.ts';
@@ -106,6 +107,7 @@ const messages: Record<number, string> = {
 };
 
 export class LinkError extends Error {
+  readonly policyCategory?: string;
   readonly status?: number;
   readonly billing?: LinkBilling;
 
@@ -117,6 +119,8 @@ export class LinkError extends Error {
       : messages[code === 'insufficient_balance' ? 402 : status ?? 0] ?? 'Request failed. Please retry. 请求失败，请重试。';
     super(`OpenDesign Link${status ? ' HTTP ' + status : ''}: ${message}`);
     this.status = status;
+    const detail = (body as { error?: { code?: unknown; message?: unknown } })?.error;
+    this.policyCategory = contentPolicyCategory([detail?.code, detail?.message].filter(v => typeof v === 'string').join(' '));
     if (code) {
       this.billing = {
         code,

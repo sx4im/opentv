@@ -51,7 +51,7 @@ const mainBuild = await build({
   keepNames: true,
   metafile: true,
   ...environment,
-  define: { ...desktopDefines, __OPENTV_SENTRY_DSN__: JSON.stringify(publicDsn) },
+  define: { ...desktopDefines, __OPENTV_MAIN_PROCESS__: 'true', __OPENTV_SENTRY_DSN__: JSON.stringify(publicDsn) },
   entryPoints: { main: 'src/bootstrap.ts' },
   outdir: 'dist',
   outExtension: { '.js': '.mjs' },
