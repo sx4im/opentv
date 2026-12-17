@@ -293,3 +293,11 @@ test('a Whisper 503 reaches local voice clients as unavailability', async t => {
   });
   assert.equal(response.status, 503);
 });
+
+test('an unrelated landing page does not provide local speech recognition', async t => {
+  t.after(() => { upstream = undefined; });
+  upstream = url => url.port === '8080' && url.pathname === '/'
+    ? new Response('Welcome') : new Response(null, { status: 404 });
+  const status = await (await voiceCompanionRoutes().request('/status')).json() as { localSttName: string };
+  assert.equal(status.localSttName, 'none');
+});

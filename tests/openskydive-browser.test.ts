@@ -15,7 +15,7 @@ declare global {
     speech: {
       sensevoiceReady: boolean; whisperReady: boolean; streamingAsrReady: boolean;
       status: number; transcribe: number; microphones: number; stopped: number;
-      response: number; speak(): void; partial(text: string): void; turns: string[];
+      socketAvailable?: boolean; response: number; speak(): void; partial(text: string): void; turns: string[];
     };
   }
 }
@@ -197,7 +197,7 @@ async function openLocalMic(t: TestContext, engine: 'stream' | 'local') {
     window.fetch = async (input, init) => {
       if (String(input).startsWith('/api/voice-companion/status')) {
         speech.status++;
-        return Response.json({ ...speech, localSttName: speech.whisperReady ? 'Whisper' :
+        return Response.json({ ...speech, streamingAsrWsUrl: 'ws://127.0.0.1:8082', localSttName: speech.whisperReady ? 'Whisper' :
           speech.sensevoiceReady ? 'SenseVoice' : speech.streamingAsrReady ? 'Zipformer' : 'none' });
       }
       if (String(input).endsWith('/turn')) {
@@ -234,7 +234,7 @@ async function openLocalMic(t: TestContext, engine: 'stream' | 'local') {
         send() {}
         constructor() {
           partial = text => this.onmessage?.({ data: JSON.stringify({ type: 'partial', text }) });
-          queueMicrotask(() => speech.streamingAsrReady ? this.onopen?.() : this.onerror?.());
+          queueMicrotask(() => (window.speech.socketAvailable ?? speech.streamingAsrReady) ? this.onopen?.() : this.onerror?.());
         }
         close() {}
       },
@@ -341,5 +341,14 @@ test('a second mic click cancels a pending recognition check before capture', mi
     return window.statusRequests[0]?.aborted;
   }), true);
   assert.equal(await page.evaluate(() => window.speech.microphones), 0);
+  assert.deepEqual(errors, []);
+});
+
+test('a working ASR WebSocket can upgrade even when the HTTP status probe failed', micTest, async t => {
+  const { page, errors } = await openLocalMic(t, 'stream');
+  await page.evaluate(() => { window.speech.socketAvailable = true; });
+  await page.click('.otv-sk-circle-btn.is-mic');
+  await page.waitForSelector('.otv-sk-pill.is-listening, .otv-sk-meta[role="status"]');
+  assert.match(await page.$eval('.otv-sk-sub', el => el.textContent), /Zipformer/);
   assert.deepEqual(errors, []);
 });
