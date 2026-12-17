@@ -10,6 +10,8 @@ import { writeOpenSkydivePrefs } from '@/components/voice/openSkydivePrefs';
 initializeStore({ get: () => null, set() {} });
 const stops: string[][] = [];
 useAppStore.setState({
+  locale: 'en-US',
+  openSettings: section => { document.body.dataset.settings = section; },
   activeProjectId: 'project',
   activeSessionId: { project: 'session' },
   stopAgentSession: async (project, session) => { stops.push([project, session]); },
