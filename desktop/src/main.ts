@@ -496,7 +496,7 @@ function registerIpc(): void {
       if (win) return run(win, ...args);
     });
   }
-
+  handle('opentv:canvas-drafts', async (_win, request) => (await import('./canvasDrafts.ts')).runDesktopDrafts(profile, API_ENV, request));
   handle('opentv:storage', async (win, command: StorageCommand, group: StorageGroup) => {
     const frame = win.webContents.mainFrame;
     // Recheck after asynchronous scans and the native confirmation dialog.

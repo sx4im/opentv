@@ -1,3 +1,6 @@
+import { desktopCanvasDrafts } from '../host';
+import { maxDraftBytes as maxBytes, draftRetention as retention, maxDrafts, type DraftKey } from '../../../shared/canvas-drafts.ts';
+export type { DraftKey } from '../../../shared/canvas-drafts.ts';
 import { localPreferences, type Preferences } from './preferences';
 import { reconcileCanvas } from './reconcileCanvas';
 import type { AccountStatus, CanvasDocument } from '@shared/types';
@@ -12,7 +15,6 @@ export function draftScope(account: AccountStatus | null) {
   if (user) return JSON.stringify([user, account.workspaceId]);
 }
 
-export type DraftKey = [scope: string, root: string, project: string, canvas: string, writer: string];
 export interface CanvasDraft {
   canvas: CanvasDocument;
   base?: CanvasDocument;
@@ -24,7 +26,6 @@ export function draftMatches(key: DraftKey, scope: string | undefined, root: str
   return key[0] === scope && key[1] === root && key[2] === doc.projectId && key[3] === doc.id;
 }
 
-const maxBytes = 8 * 1024 * 1024;
 const historyDepth = 5;
 const snapshots = new WeakMap<CanvasHistorySnapshot, string>();
 
@@ -96,8 +97,6 @@ export function recoverDraft(draft: CanvasDraft, current: CanvasDocument) {
   return { canvas, past: recoveryHistory(current), future: [] };
 }
 
-const retention = 7 * 24 * 60 * 60 * 1000;
-const maxDrafts = 12;
 let connection: Promise<IDBDatabase> | undefined;
 
 async function database() {
@@ -148,7 +147,12 @@ async function transaction(run: (store: IDBObjectStore) => void) {
   });
 }
 
-export function removeDraft(key: DraftKey) {
+export async function removeDraft(key: DraftKey) {
+  const native = desktopCanvasDrafts();
+  if (native) {
+    await native({ action: 'remove', key });
+    return;
+  }
   return transaction(store => store.delete(key));
 }
 
@@ -172,6 +176,12 @@ export function isDiscarded(id?: string, preferences: Preferences = localPrefere
 }
 
 export async function readDraft(key: DraftKey) {
+  const native = desktopCanvasDrafts();
+  if (native) {
+    const record = await native({ action: 'read', key });
+    if (isDiscarded(record.writeId)) return removeDraft(key).then(() => undefined);
+    return record.payload ? decodeDraft(key, record.payload) : undefined;
+  }
   const db = await database();
   const record = await new Promise<{ payload: string; savedAt: number; writeId?: string } | undefined>((resolve, reject) => {
     const request = db.transaction('drafts').objectStore('drafts').get(key);
@@ -203,6 +213,11 @@ function ownWriter() {
 }
 
 export async function availableDrafts(scope: string, locks: LockManager | null = navigator.locks) {
+  const native = desktopCanvasDrafts();
+  if (native) {
+    const { keys } = await native({ action: 'list', scope });
+    return (keys ?? []).filter(key => key[4] !== writer);
+  }
   if (!locks?.query) return [];
   const keys: DraftKey[] = [];
   // A writer acquires its lock before publishing. Inspect only writers
@@ -223,6 +238,7 @@ export async function availableDrafts(scope: string, locks: LockManager | null =
 // orphan intact on a stale navigation. Transfer it to the new writer in the
 // same transaction so a crash before the next capture cannot lose the edit.
 export function discardOrphan(key: DraftKey) {
+  if (desktopCanvasDrafts()) return removeDraft(key);
   return navigator.locks.request(lockPrefix + key[4], { ifAvailable: true }, async lock => {
     if (!lock) throw new Error('Draft is in use');
     await removeDraft(key);
@@ -230,6 +246,15 @@ export function discardOrphan(key: DraftKey) {
 }
 
 export async function claimDraft(key: DraftKey, apply: (draft: CanvasDraft) => boolean) {
+  const native = desktopCanvasDrafts();
+  if (native) {
+    const draft = await readDraft(key);
+    if (!draft) return true;
+    if (!apply(draft)) return false;
+    // Dispatch before the newly enqueued edit drains on the next microtask.
+    await native({ action: 'claim', key, writer: draftWriter() });
+    return true;
+  }
   await ownWriter();
   return navigator.locks.request(lockPrefix + key[4], { ifAvailable: true }, lock =>
     lock ? transferDraft(key, apply) : false);
@@ -260,7 +285,7 @@ async function transferDraft(key: DraftKey, apply: (draft: CanvasDraft) => boole
 export function captureDraft(
   key: DraftKey, draft: CanvasDraft, warn: () => void,
 ) {
-  if (!navigator.locks?.query) {
+  if (!desktopCanvasDrafts() && !navigator.locks?.query) {
     warn();
     return;
   }
@@ -282,7 +307,8 @@ export function captureDraft(
       if (departing) {
         try { noteDiscard(entry.writeId); } catch { warn(); }
       }
-      void ownWriter().then(() => removeDraft(entry.key)).catch(warn);
+      if (desktopCanvasDrafts()) void removeDraft(entry.key).catch(warn);
+      else void ownWriter().then(() => removeDraft(entry.key)).catch(warn);
     }
   };
 }
@@ -292,7 +318,8 @@ export function captureDraft(
 async function drainDraft(key: DraftKey, pending: PendingDraft, warn: () => void) {
   pending.writing = true;
   try {
-    await ownWriter();
+    const native = desktopCanvasDrafts();
+    await (native ? undefined : ownWriter());
     while (pending.latest) {
       const draft = pending.latest;
       pending.latest = undefined;
@@ -300,6 +327,10 @@ async function drainDraft(key: DraftKey, pending: PendingDraft, warn: () => void
         const payload = encodeDraft(draft.canvas, draft.past, draft.future, draft.base);
         if (!payload) {
           warn();
+          continue;
+        }
+        if (native) {
+          await native({ action: 'put', key, payload, writeId: pending.writeId });
           continue;
         }
         await transaction(store => {

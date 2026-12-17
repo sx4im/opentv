@@ -653,3 +653,12 @@ test('an async discard prompt cannot clear a retry that started while loading th
   retry.resolve();
   assert.equal(await saves.flushAll(), true);
 });
+
+test('a newer edit without storage capability still retires the preceding draft on ACK', async () => {
+  const saves = createCanvasSaves();
+  const cleared: string[] = [];
+  saves.enqueue('p:a', async () => {}, () => cleared.push('previous'));
+  saves.enqueue('p:a', async () => {});
+  await saves.flushAll();
+  assert.deepEqual(cleared, ['previous']);
+});

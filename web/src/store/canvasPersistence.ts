@@ -133,10 +133,7 @@ export function canvasPersistence({
         await finishCanvasWrite({
           activeProjectId, get, set, key, clientSaveId, unacknowledged, rebase,
         }, cursor, response);
-      }, departing => {
-        unacknowledged.delete(key);
-        retireDraft?.(departing);
-      });
+      }, retireDraft, () => unacknowledged.delete(key));
       if (immediate) await canvasSaves.flush(key);
     },
   };

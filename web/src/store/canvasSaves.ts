@@ -6,6 +6,7 @@ const mounted = typeof __OPENTV_MOUNTED__ !== 'undefined' && __OPENTV_MOUNTED__;
 type Save = {
   write: () => Promise<unknown>;
   retireDraft?: (departing?: boolean) => void;
+  finished?: () => void;
   timer?: ReturnType<typeof setTimeout>;
   inFlight?: Promise<void>;
   failures: number;
@@ -39,6 +40,7 @@ export function createCanvasSaves() {
         return;
       }
       if (write !== save.write) continue;
+      save.finished?.();
       save.retireDraft?.();
       pending.delete(key);
       notify();
@@ -53,10 +55,11 @@ export function createCanvasSaves() {
     return save.inFlight ??= drain(key, save);
   }
 
-  function enqueue(key: string, write: Save['write'], retireDraft?: Save['retireDraft']) {
+  function enqueue(key: string, write: Save['write'], retireDraft?: Save['retireDraft'], finished?: () => void) {
     const save = pending.get(key) ?? { write, failures: 0 };
     save.write = write;
-    save.retireDraft = retireDraft;
+    save.retireDraft = retireDraft ?? save.retireDraft;
+    save.finished = finished;
     save.failures = 0;
     pending.set(key, save);
     if (!save.inFlight) schedule(key, save, 250);
@@ -85,6 +88,7 @@ export function createCanvasSaves() {
     }
     for (const save of pending.values()) {
       clearTimeout(save.timer);
+      save.finished?.();
       save.retireDraft?.();
     }
     pending.clear();
@@ -94,19 +98,19 @@ export function createCanvasSaves() {
 
   // Electron confirms discard outside the renderer. A cancelled dialog or a
   // renderer crash never reaches pagehide. Keep edits made after the dialog.
-  const nativeLeave = new Map<string, Save['retireDraft']>();
+  const nativeLeave = new Map<string, Save['write']>();
   async function flushForNativeLeave() {
     if (mounted) return flushAll();
     nativeLeave.clear();
     // The main process can time out before a PUT resolves.
-    for (const [key, save] of pending) nativeLeave.set(key, save.retireDraft);
+    for (const [key, save] of pending) nativeLeave.set(key, save.write);
     return flushAll();
   }
 
   function nativePageHide() {
     if (mounted) return;
     for (const [key, save] of pending) {
-      if (nativeLeave.get(key) === save.retireDraft) save.retireDraft?.(true);
+      if (nativeLeave.get(key) === save.write) save.retireDraft?.(true);
     }
     nativeLeave.clear();
   }
