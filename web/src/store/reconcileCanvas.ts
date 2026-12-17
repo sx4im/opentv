@@ -29,8 +29,9 @@ function mergeItems<T extends { id: string }>(
   const result: T[] = [];
   for (const item of local) {
     const sent = attempted?.get(item.id);
-    const original = before.get(item.id) ?? sent;
     const server = latest.get(item.id);
+    // An attempted addition is a merge base only if it reached disk.
+    const original = before.get(item.id) ?? (server && sent);
     latest.delete(item.id);
     if (original && server) result.push(merge(original, item, server, sent));
     else if (!original || !equal(original, item) || (attempted && !sent)) result.push(item);

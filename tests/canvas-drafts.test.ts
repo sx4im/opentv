@@ -82,3 +82,18 @@ test('native discard survives termination before an IndexedDB delete completes',
   assert.ok(isDiscarded('write-49', preferences));
   assert.ok(!isDiscarded('discarded', preferences));
 });
+
+test('a failed PUT followed by an unrelated server edit retains locally added nodes and edges', async t => {
+  const vite = await createTestViteModuleLoader(t);
+  const { reconcileCanvas } = await vite.ssrLoadModule('/src/store/reconcileCanvas.ts');
+  const a = { id: 'source', type: 'text', data: {}, position: { x: 0, y: 0 } };
+  const b = { ...a, id: 'local' };
+  const c = { ...a, id: 'remote' };
+  const edge = { id: 'link', source: a.id, target: b.id };
+  const base = { ...doc, nodes: [a] };
+  const attempted = { ...base, nodes: [a, b], edges: [edge] };
+  const latest = { ...base, revision: 'new', nodes: [a, c] };
+  const merged = reconcileCanvas(attempted, latest, base, attempted);
+  assert.deepEqual(merged.nodes, [a, b, c]);
+  assert.deepEqual(merged.edges, [edge]);
+});
