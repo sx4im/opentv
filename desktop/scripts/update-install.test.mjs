@@ -182,4 +182,20 @@ export function installTests({ nsisFixture, readyFixture, readyOffer, tick, desk
       assert.equal(again.navigations.at(-1), 'http://localhost/');
     }
   });
+
+  test('update status replays progress and renders bounded failures across reloads', async t => {
+    const f = await readyFixture(t, 'win32', 'unsupported');
+    const download = Promise.withResolvers();
+    const running = f.updates.check('startup');
+    f.result.resolve({ ...readyOffer, downloadPromise: download.promise });
+    await tick();
+    f.updater.emit('download-progress', { percent: 35.2, transferred: 352, total: 1000 });
+    const states = [];
+    const stop = f.bridge.subscribeUpdateStatus(value => states.push(value));
+    assert.deepEqual(states, [{ percent: 35 }]);
+    download.reject(new Error('ENOSPC /Users/Secret'));
+    await running;
+    assert.deepEqual(states.at(-1), { failure: 'disk' });
+    stop();
+  });
 }

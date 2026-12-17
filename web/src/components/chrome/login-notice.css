@@ -37,3 +37,19 @@
 .otv-login-notice:not(.otv-update-notice) ~ .otv-update-notice {
   bottom: calc(var(--otv-sk-dock-bottom) + var(--od-space-16) + var(--otv-sk-pill-h) + 180px);
 }
+
+.otv-update-badge {
+  display: inline-flex;
+  align-items: center;
+  width: auto;
+  padding: var(--od-space-4) var(--od-space-8);
+  border-radius: 999px;
+  color: inherit;
+  cursor: pointer;
+  box-shadow: none;
+}
+
+.otv-update-badge:hover,
+.otv-update-badge:focus-visible {
+  border-color: currentColor;
+}

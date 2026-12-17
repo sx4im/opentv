@@ -270,3 +270,24 @@ test('a cancelled permission relaunch clears the return-to-settings marker', asy
   assert.match(settings, /relaunchAndReturn\(host, /);
   assert.doesNotMatch(settings, /otv_relaunch_return/);
 });
+
+test('desktop updates retain the exhausted badge and expose only bounded download feedback', () => {
+  const states: unknown[] = [];
+  const host = createStandaloneHost({ __OPENTV_DESKTOP__: {
+    checkForUpdates: async () => {},
+    subscribeUpdateStatus(callback) {
+      for (const value of [{ percent: 35 }, { failure: 'disk', message: 'private' }, { percent: 101 }, { failure: 'private' }]) callback(value);
+      return () => {};
+    },
+    subscribeUpdateReady(callback) {
+      callback({ version: '0.1.4', dismissed: true, exhausted: true });
+      return () => {};
+    },
+    updateReadyAction: async () => {},
+  } });
+  host.subscribe(appUpdates, 'ready', value => states.push(value))();
+  host.subscribe(appUpdates, 'status', value => states.push(value))();
+  assert.deepEqual(states, [
+    { version: '0.1.4', dismissed: true, exhausted: true }, { percent: 35 }, { failure: 'disk' }, null, null,
+  ]);
+});

@@ -3,7 +3,7 @@ import type { UpdateEvent } from './updateTracking.ts';
 
 // Shared with the preload bridge and the renderer. `dismissed` hides the
 // in-app notice only. Settings keeps offering the restart.
-export interface UpdateReadyState { version: string; dismissed: boolean }
+export interface UpdateReadyState { version: string; dismissed: boolean; exhausted?: true }
 export type UpdateBannerSource = 'banner' | 'settings';
 
 const snoozeMs = 24 * 60 * 60 * 1000;
@@ -25,7 +25,7 @@ function readCount(store: string | undefined) {
   try {
     const { version, count } = JSON.parse(readFileSync(store!, 'utf8'));
     if (typeof version === 'string' && version.length <= 64 && Number.isSafeInteger(count) && count > 0) return { version, count };
-  } catch { /* Missing, unreadable or no store. */ }
+  } catch { /* fail-open: no readable counter means a fresh reminder budget. */ }
 }
 
 export function createUpdateBanner({
@@ -47,7 +47,7 @@ export function createUpdateBanner({
   function state(): UpdateReadyState | null {
     if (!ready) return null;
     const dismissed = (snoozed?.version === ready && now() < snoozed.until) || (exhausted(ready) && announced !== ready);
-    return { version: ready, dismissed };
+    return { version: ready, dismissed, ...(dismissed && exhausted(ready) && { exhausted: true as const }) };
   }
 
   function publish() {
@@ -83,7 +83,7 @@ export function createUpdateBanner({
       shownCount = { version, count: shownCount?.version === version ? shownCount.count + 1 : 1 };
       try {
         if (store) writeFileSync(store, JSON.stringify(shownCount), { mode: 0o600 });
-      } catch { /* The limit then applies to this launch only. */ }
+      } catch { /* fail-open: use the in-memory count for this launch. */ }
       report({ type: 'prompt_shown', target: version, prompt: 'banner' });
     },
     later(version: string) {

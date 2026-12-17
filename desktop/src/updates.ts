@@ -1,3 +1,4 @@
+import type { UpdateStatus } from '../../shared/update-status.ts';
 import type { MacLocation } from './macInstall.ts';
 import type { AppUpdater, Logger } from 'electron-updater';
 import { feedUrl, manualInstaller, requiresUpdate, trustedUpdateUrl, validPayload, type UpdateChannel } from './updatePolicy.ts';
@@ -15,7 +16,7 @@ export { notificationErrorCategory };
 
 type Report = (event: UpdateEvent) => void;
 
-export function updateErrorCategory(error: unknown): UpdateErrorCategory {
+export function updateErrorCategory(error: unknown): Extract<UpdateStatus, { failure: string }>['failure'] {
   const { code, message, statusCode } = (error ?? {}) as NodeJS.ErrnoException & { statusCode?: number };
   const detail = `${code ?? ''} ${typeof error === 'string' ? error : message ?? ''}`;
   if (/checksum|sha(?:2|256|512).*mismatch|digest mismatch/i.test(detail)) return 'checksum';
@@ -220,6 +221,7 @@ interface UpdateOptions {
   platform?: NodeJS.Platform;
   arch?: NodeJS.Architecture;
   env?: NodeJS.ProcessEnv;
+  status?: (state: UpdateStatus) => void;
   macLocation?: () => Promise<MacLocation>;
   random?: () => number;
   signed?: () => Promise<boolean>;
@@ -228,7 +230,7 @@ interface UpdateOptions {
 
 export function createDesktopUpdates({
   packaged, channel = 'stable', currentVersion = '', invalidated, changed, required, userData, promptRelease, openExternal, confirmRestart, restartAndInstall, notify,
-  showReady, nativeMacUpdater, report, logger, macLocation, random = Math.random,
+  showReady, nativeMacUpdater, report, logger, macLocation, status, random = Math.random,
   platform = process.platform, arch = process.arch, env = process.env, signed = hasDeveloperId,
   load = async () => {
     const { autoUpdater } = (await import('electron-updater')).default;
@@ -394,6 +396,7 @@ export function createDesktopUpdates({
         updater.on('download-progress', progress => {
           transferred = progress.transferred;
           total = progress.total;
+          if (Number.isFinite(progress.percent)) status?.({ percent: Math.max(0, Math.min(100, Math.floor(progress.percent))) });
         });
         if (canInstall) restrictDownloads(updater, platform, arch);
         if (canInstall && updater.logger && report) {
@@ -411,6 +414,7 @@ export function createDesktopUpdates({
       result = await updater.checkForUpdates();
     } catch (error) {
       if (updater && !downloaded) updater.autoInstallOnAppQuit = false;
+      status?.({ failure: updateErrorCategory(error) });
       report?.({ type: 'check_finished', ...check, ...failure(error) });
       if (mandatoryTarget) return enforce(mandatoryTarget);
       return 'failed';
@@ -418,6 +422,7 @@ export function createDesktopUpdates({
     const version = displayVersion(result?.updateInfo?.version);
     const checked = { type: 'check_finished', ...check, target: version } as const;
     if (!result || (result.isUpdateAvailable && !version)) {
+      status?.({ failure: 'other' });
       report?.({ ...checked, ...failure() });
     } else {
       report?.({ ...checked, outcome: result.isUpdateAvailable ? 'available' : 'current' });
@@ -447,7 +452,9 @@ export function createDesktopUpdates({
       } as const);
       try {
         if (!result.downloadPromise) throw new Error('Missing download');
+        status?.({ percent: 0 });
         await result.downloadPromise;
+        status?.(null);
         if (closing) return;
         downloaded = version;
         payloads = payloadIdentity(result.updateInfo);
@@ -455,6 +462,7 @@ export function createDesktopUpdates({
         changed?.();
       } catch (error) {
         updater.autoInstallOnAppQuit = false;
+        status?.({ failure: updateErrorCategory(error) });
         report?.({ ...metrics(), ...failure(error) });
         return mandatoryTarget ? enforce(mandatoryTarget) : 'download';
       }
@@ -495,6 +503,7 @@ export function createDesktopUpdates({
     if (source === 'manual') manual = true;
     if (pending) return pending;
     clearTimeout(retry);
+    status?.(null);
     pending = run(source)
       .then(async result => {
         // One metadata-only check can invalidate an older download. The

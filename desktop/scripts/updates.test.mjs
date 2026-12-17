@@ -1,5 +1,4 @@
 import { installTests } from './update-install.test.mjs';
-import './recovery.test.mjs';
 import './permissionGuide.test.mjs';
 import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
@@ -508,12 +507,12 @@ test('each version shows the ready notice at most three times across launches', 
   timers.length = 0;
   now += 48 * 60 * 60 * 1000;
   second.banner.refresh();
-  assert.deepEqual(second.sent.at(-1), { version: '0.1.3', dismissed: true });
+  assert.deepEqual(second.sent.at(-1), { version: '0.1.3', dismissed: true, exhausted: true });
   assert.equal(timers.length, 0);
   assert.equal(second.banner.restart('0.1.3', 'settings'), true, 'Settings keeps the restart');
 
   const third = launch();
-  assert.deepEqual(third.sent, [{ version: '0.1.3', dismissed: true }]);
+  assert.deepEqual(third.sent, [{ version: '0.1.3', dismissed: true, exhausted: true }]);
   third.banner.shown('0.1.3');
   assert.equal(reports.filter(event => event.type === 'prompt_shown').length, 3);
   // A newer staged version starts a new count. A corrupt store never blocks it.

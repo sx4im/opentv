@@ -1,3 +1,4 @@
+import type { UpdateStatus } from '../../shared/update-status.ts';
 import { resolveRuntimeStatePath } from '../../server/mcp/runtime-path.ts';
 import { formatStorage, storageGroups, storageText, type StorageCommand, type StorageGroup } from '../../shared/storage.ts';
 import { createInventory } from './storage.ts';
@@ -406,9 +407,11 @@ function dispatchMenuAction(action: DesktopMenuAction): void {
 
 let updates: ReturnType<typeof createDesktopUpdates>;
 
+let updateStatus: UpdateStatus = null;
 function sendUpdateStatus() {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('opentv:update-checking', updates.manual);
+    mainWindow.webContents.send('opentv:update-status', updateStatus);
   }
 }
 
@@ -953,6 +956,10 @@ function createUpdates() {
     channel: updateChannel,
     currentVersion: app.getVersion(),
     changed: syncUpdateBanner,
+    status(value) {
+      updateStatus = value;
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('opentv:update-status', value);
+    },
     invalidated() {
       windowsUpdateToast = undefined;
       if (menuUpdateVersion) {

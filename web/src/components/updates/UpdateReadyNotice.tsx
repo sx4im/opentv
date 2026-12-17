@@ -9,8 +9,10 @@ export function UpdateReadyNotice({ update }: { update: UpdateReadyState }) {
   const locale = useAppStore(s => s.locale);
   const t = updateReadyText(locale);
   const { version } = update;
+  const [expanded, setExpanded] = useState(false);
   const [restarting, setRestarting] = useState(false);
   useEffect(() => {
+    if (update.exhausted) return;
     setRestarting(false);
     // Count an exposure only once the window is actually visible. Each
     // version has a limited number of reminders.
@@ -25,7 +27,15 @@ export function UpdateReadyNotice({ update }: { update: UpdateReadyState }) {
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
-  }, [version]);
+  }, [version, update.exhausted]);
+  if (update.exhausted && !expanded) {
+    return (
+      <button type="button" className="otv-login-notice otv-update-notice otv-update-badge" data-testid="update-badge"
+        aria-label={t.status(version)} title={t.status(version)} onClick={() => setExpanded(true)}>
+        <span aria-hidden="true">↑</span> {version}
+      </button>
+    );
+  }
   return (
     <section className="otv-login-notice otv-update-notice" data-testid="update-ready-notice"
       role="region" aria-label={t.region} aria-live="polite">
@@ -33,7 +43,7 @@ export function UpdateReadyNotice({ update }: { update: UpdateReadyState }) {
       <div>{t.body}</div>
       <div className="otv-login-actions">
         <Button size="sm" variant="ghost" data-testid="update-ready-later"
-          onClick={() => void sendUpdateReadyAction('later', version)}>
+          onClick={() => update.exhausted ? setExpanded(false) : void sendUpdateReadyAction('later', version)}>
           {t.later}
         </Button>
         <Button size="sm" variant="primary" data-testid="update-ready-restart" disabled={restarting}
