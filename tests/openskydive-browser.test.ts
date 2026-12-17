@@ -7,6 +7,7 @@ import { launchBrowser, resolveChromeBinary } from './helpers/browser.ts';
 declare global {
   interface Window {
     stops: string[][];
+    finishStatus(): void;
     statusRequests: AbortSignal[];
     render(settings: boolean): void;
     setPlatform(platform: string): void;
@@ -322,5 +323,23 @@ test('a denied streaming microphone does not direct the user to download models'
   await page.waitForFunction(() => /microphone|speech model/i.test(document.querySelector('.otv-sk-meta')!.textContent));
   assert.match(await page.$eval('.otv-sk-sub', el => el.textContent), /microphone/i);
   assert.equal(await page.$('.otv-sk-pill.is-listening'), null);
+  assert.deepEqual(errors, []);
+});
+
+test('a second mic click cancels a pending recognition check before capture', micTest, async t => {
+  const { page, errors } = await openLocalMic(t, 'local');
+  await page.evaluate(() => {
+    window.fetch = (_input, init) => new Promise(resolve => {
+      window.statusRequests.push(init!.signal!);
+      window.finishStatus = () => resolve(Response.json({ whisperReady: true }));
+    });
+  });
+  await page.click('.otv-sk-circle-btn.is-mic');
+  await page.click('.otv-sk-circle-btn');
+  assert.equal(await page.evaluate(() => {
+    window.finishStatus();
+    return window.statusRequests[0]?.aborted;
+  }), true);
+  assert.equal(await page.evaluate(() => window.speech.microphones), 0);
   assert.deepEqual(errors, []);
 });

@@ -268,3 +268,28 @@ test('the built-in local vision server is reaped with its process group', {
   await stopLocalModelProcesses();
   await assertReaped(pids);
 });
+
+test('voice status recognizes upgrade-only ASR and transcription routes without a root page', async t => {
+  t.after(() => { upstream = undefined; });
+  upstream = url => {
+    if (url.port === '8082') return new Response(null, { status: 426 });
+    if (url.port !== '8080' && url.port !== '8081') return undefined;
+    if (url.port === '8080' && url.pathname === '/v1/audio/transcriptions') {
+      return new Response(null, { status: 405, headers: { Allow: 'POST' } });
+    }
+    return new Response(null, { status: 404 });
+  };
+  const status = await (await voiceCompanionRoutes().request('/status')).json() as {
+    streamingAsrReady: boolean; whisperReady: boolean; sensevoiceReady: boolean;
+  };
+  assert.deepEqual([status.streamingAsrReady, status.whisperReady, status.sensevoiceReady], [true, true, false]);
+});
+
+test('a Whisper 503 reaches local voice clients as unavailability', async t => {
+  t.after(() => { upstream = undefined; });
+  upstream = url => url.port === '8080' ? new Response(null, { status: 503 }) : undefined;
+  const response = await voiceCompanionRoutes().request('/transcribe', {
+    method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: new Uint8Array(128),
+  });
+  assert.equal(response.status, 503);
+});
