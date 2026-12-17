@@ -17,6 +17,8 @@ it('preserves mutually exclusive policy categories through redacted Link and med
     [new Error('input_policy output_policy'), 'content_policy'],
     [new OpenDesignMediaError('image', 403, 'content_policy_violation'), 'content_policy'],
     [new Error('ContentFilter'), 'content_policy'],
+    [new OpenDesignMediaError('image', 403, 'provider_input_policy'), 'input_policy_rejected'],
+    [new OpenDesignMediaError('video', 403, 'OutputVideoSensitiveContentDetected.Test'), 'output_policy_rejected'],
     [{ status: 403 }, 'tier_limit_exceeded'],
   ] as const) assert.equal(classifyTrackingError(error), category);
 });
