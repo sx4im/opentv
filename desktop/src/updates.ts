@@ -1,7 +1,7 @@
 import type { UpdateStatus } from '../../shared/update-status.ts';
 import type { MacLocation } from './macInstall.ts';
 import type { AppUpdater, Logger } from 'electron-updater';
-import { feedUrl, manualInstaller, requiresUpdate, trustedUpdateUrl, validPayload, type UpdateChannel } from './updatePolicy.ts';
+import { manualInstaller, requiresUpdate, type UpdateChannel } from './updatePolicy.ts';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -27,24 +27,7 @@ function failure(error?: unknown) {
   return { outcome: 'failure', error_category: updateErrorCategory(error) } as const;
 }
 
-// electron-updater 6.8 exposes no mode in downloadPromise. Observe the
-// range transfer and full fallback locally. Only the final boolean leaves here.
-function observeDownloadMode(logger: Logger, setDifferential: (value: boolean) => void): Logger {
-  return {
-    info(message) {
-      if (typeof message === 'string' && message.startsWith('Differential download:')) setDifferential(true);
-      logger.info(message);
-    },
-    error(message) {
-      if (typeof message === 'string' && message.startsWith('Cannot download differentially,')) setDifferential(false);
-      logger.error(message);
-    },
-    warn: logger.warn.bind(logger),
-    debug: logger.debug?.bind(logger),
-  };
-}
-
-type Updater = Pick<AppUpdater, 'logger' | 'allowDowngrade' | 'autoDownload' | 'autoInstallOnAppQuit' | 'disableWebInstaller' |
+export type Updater = Pick<AppUpdater, 'logger' | 'allowDowngrade' | 'autoDownload' | 'autoInstallOnAppQuit' | 'disableWebInstaller' |
   'allowPrerelease' | 'isUpdateSupported' | 'setFeedURL' | 'once' | 'on' | 'checkForUpdates' | 'quitAndInstall'>;
 
 interface InstallTracking {
@@ -146,24 +129,6 @@ function displayVersion(value: unknown): string | undefined {
   return /^v?\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?(?:\+[a-zA-Z0-9.-]+)?$/.test(value) ? value : undefined;
 }
 
-// isUpdateSupported runs before autoDownload. Only accept version-relative
-// artifacts from the packaged generic feed. electron-updater verifies SHA-512
-// and checks the NSIS signer against publisherName in app-update.yml.
-function restrictDownloads(updater: Updater, platform: NodeJS.Platform, arch: NodeJS.Architecture) {
-  const supported = updater.isUpdateSupported;
-  updater.disableWebInstaller = true;
-  updater.isUpdateSupported = info => {
-    const { version, files } = info;
-    if (!displayVersion(version) || 'packages' in info || !Array.isArray(files) || !files.length ||
-        !files.every(file => validPayload(file.url, version, platform, arch) &&
-          typeof file.sha512 === 'string' && /^[A-Za-z0-9+/]{86}==$/.test(file.sha512) &&
-          !file.isAdminRightsRequired)) {
-      throw new Error('Invalid desktop update metadata');
-    }
-    return supported(info);
-  };
-}
-
 type UpdateNotice = 'move' | 'development' | 'unsupported' | 'current' | 'failed' | 'download' | 'open';
 
 interface UpdateOptions {
@@ -198,20 +163,7 @@ export function createDesktopUpdates({
   packaged, channel = 'stable', currentVersion = '', invalidated, changed, required, userData, promptRelease, openExternal, confirmRestart, restartAndInstall, notify,
   showReady, nativeMacUpdater, report, logger, macLocation, status, random = Math.random,
   platform = process.platform, arch = process.arch, env = process.env, signed = async () => (await import('./macInstall.ts')).hasDeveloperId(),
-  load = async () => {
-    const { autoUpdater } = (await import('electron-updater')).default;
-    if (platform === 'win32' && !env.PORTABLE_EXECUTABLE_FILE && !env.PORTABLE_EXECUTABLE_DIR) {
-      // Never widen the transport boundary on an NSIS installation that
-      // would silently skip Authenticode verification.
-      const { verifyUpdatePublisher } = await import('./updatePublisher.ts');
-      verifyUpdatePublisher(await readFile(path.join(process.resourcesPath!, 'app-update.yml'), 'utf8'));
-    }
-    autoUpdater.netSession.webRequest.onBeforeRequest(({ url }, done) => {
-      done({ cancel: !trustedUpdateUrl(url, channel) });
-    });
-    autoUpdater.setFeedURL({ provider: 'generic', url: feedUrl(channel), channel: 'latest', useMultipleRangeRequest: false });
-    return autoUpdater;
-  },
+  load = async () => (await import('./updateDownloads.ts')).loadUpdater(platform, env, channel),
 }: UpdateOptions) {
   let developerId: Promise<boolean> | undefined;
   let startup: ReturnType<typeof setTimeout> | undefined;
@@ -369,6 +321,7 @@ export function createDesktopUpdates({
     let result;
     try {
       if (!updater) {
+        const { restrictDownloads, observeDownloadMode } = await import('./updateDownloads.ts');
         updater = await load();
         if (logger) updater.logger = logger;
         updater.on('error', () => {});
@@ -378,7 +331,7 @@ export function createDesktopUpdates({
           total = progress.total;
           if (Number.isFinite(progress.percent)) status?.({ percent: Math.max(0, Math.min(100, Math.floor(progress.percent))) });
         });
-        if (canInstall) restrictDownloads(updater, platform, arch);
+        if (canInstall) restrictDownloads(updater, platform, arch, displayVersion);
         if (canInstall && updater.logger && report) {
           updater.logger = observeDownloadMode(updater.logger, value => { differential = value; });
         }

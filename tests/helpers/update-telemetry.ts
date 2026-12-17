@@ -197,3 +197,28 @@ it('retains a pending first-launch receipt across a second update in the same se
   await launch('0.1.5').flush();
   assert.deepEqual(events.filter(e => e.event === 'desktop_update_install_finished').map(e => e.current_version), ['0.1.4', '0.1.5']);
 });
+
+it('persists the first observed outcome before draining and survives a null SDK flush', async t => {
+  const { readFile } = await import('node:fs/promises');
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'opentv-ack-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const tracker = new OpenTvTracker({ spmA: null });
+  tracker.isActive = () => true;
+  tracker.capture = () => {};
+  const blocked = Promise.withResolvers<null>();
+  tracker.flush = () => blocked.promise;
+  createUpdateTracking(dir, dir, '0.1.3', tracker).report({ type: 'install_started', mode: 'quit', target: '0.1.4' });
+  const first = createUpdateTracking(dir, dir, '0.1.4', tracker);
+  const receipts = path.join(dir, 'pending-update-results.json');
+  const pending = await readFile(receipts, 'utf8');
+  assert.equal(JSON.parse(pending)[0].observed, '0.1.4');
+  blocked.resolve(null);
+  await first.flush();
+  assert.equal(await readFile(receipts, 'utf8'), pending);
+  const events: Record<string, unknown>[] = [];
+  tracker.capture = (event, props) => events.push({ event, ...props });
+  tracker.flush = async () => ({ accepted: 1, duplicate: 0, dropped: 0, rejected: 0, pending: 0, status: 'confirmed' });
+  await createUpdateTracking(dir, dir, '0.1.5', tracker).flush();
+  assert.equal(events[0]?.current_version, '0.1.4');
+  await assert.rejects(readFile(receipts), { code: 'ENOENT' });
+});

@@ -1,5 +1,5 @@
 import type { MacLocation } from './macInstall.ts';
-import { readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createDesktopTracker, releaseVersion } from './desktopTracking.ts';
 import { getUiClickSpec, getUiViewSpec } from '../../shared/tracking-registry.ts';
@@ -26,6 +26,10 @@ export type UpdateEvent =
   | { type: 'install_skipped'; target?: string; reason: 'offline' | 'withdrawn' | 'location'; install_location?: MacLocation }
   | ({ type: 'install_started' } & Install)
   | ({ type: 'install_finished' } & Install & ({ outcome: 'success' } | Failure));
+
+// Multiple initializations sharing an SDK queue must not enqueue the same
+// on-disk observations again while that queue is draining.
+const sending = new WeakMap<object, string>();
 
 export function createUpdateTracking(
   appRoot: string, userData: string, version: string,
@@ -89,8 +93,14 @@ export function createUpdateTracking(
 
   function save(value: object, file = marker) {
     try {
-      writeFileSync(file, JSON.stringify(value), { mode: 0o600 });
-    } catch { /* fail-open: a read-only profile cannot block an update. */ }
+      const temp = file + '.tmp';
+      writeFileSync(temp, JSON.stringify(value), { mode: 0o600 });
+      renameSync(temp, file);
+      return true;
+    } catch {
+      // fail-open: keep the previous marker if the profile is read-only.
+      return false;
+    }
   }
 
   function remove(file = marker) {
@@ -134,7 +144,6 @@ export function createUpdateTracking(
   function read(file: string) {
     try {
       const data = readFileSync(file, 'utf8');
-      remove(file);
       return JSON.parse(data);
     } catch {
       // fail-open: a missing or malformed marker does not affect startup.
@@ -142,10 +151,12 @@ export function createUpdateTracking(
     }
   }
 
-  const saved = read(receipts);
+  const inFlight = sending.get(tracker) === receipts;
+  const saved = inFlight ? undefined : read(receipts);
   const backlog: object[] = [];
   const attempts = Array.isArray(saved) ? saved.slice(-8) : [];
-  attempts.push(read(marker));
+  const pendingInstall = read(marker);
+  attempts.push(pendingInstall);
   for (const pending of attempts) {
     if (!pending || typeof pending !== 'object') continue;
     const target = updateVersion(pending.target);
@@ -168,9 +179,20 @@ export function createUpdateTracking(
   }
 
   // Keep completed observations separate from the next install attempt.
-  const confirming = backlog.length ? drain().then(result => {
-    if (result?.status === 'pending' && tracker.isActive()) save(backlog.slice(-8), receipts);
-  }) : undefined;
+  let confirming: Promise<void> | undefined;
+  if (backlog.length) {
+    // Commit the observed version and time before discarding the original
+    // attempt. A crash or a null SDK result must not lose the observation.
+    if (save(backlog.slice(-8), receipts)) remove();
+    sending.set(tracker, receipts);
+    confirming = drain().then(result => {
+      if (result?.status === 'confirmed' || !tracker.isActive()) remove(receipts);
+      sending.delete(tracker);
+    });
+  } else {
+    if (pendingInstall) remove();
+    if (saved) remove(receipts);
+  }
 
   async function flush() {
     await confirming;
@@ -183,7 +205,7 @@ export function createUpdateTracking(
     const active = tracker.isActive();
     if (backlog.length && (result?.status === 'confirmed' || !active)) remove(receipts);
     if (install && !active) remove();
-    else if (install && result?.status === 'pending') {
+    else if (install && (!result || result.status === 'pending')) {
       install.retryStart = true;
       save(install);
     }
