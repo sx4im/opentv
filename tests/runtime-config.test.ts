@@ -422,3 +422,44 @@ test('desktop hides direct pricing before page load, renders notices as text, an
     assert.ok(layout.top > layout.bottom);
   }
 });
+
+test('signed kill switches are optional, bounded, sticky on failure and reversible', async t => {
+  const f = await fixture(t);
+  await f.store.refresh();
+  assert.deepEqual(f.store.current().killSwitches ?? {}, {});
+  const switches = { openSkydive: false, localAgentsAutoDetect: true, localH3Install: false, autoUpdateDownload: false };
+  f.advance(envelope(2, { killSwitches: { ...switches, extra: 'ignored' } }));
+  await f.store.refresh();
+  assert.deepEqual(f.store.current().killSwitches, switches);
+  assert.deepEqual(new RuntimeConfigStore(f.options).current().killSwitches, switches);
+  for (const invalid of [new Error('offline'), envelope(3, { killSwitches: { openSkydive: 'true' } }),
+    { ...envelope(3), payload: { ...payload, killSwitches: {} } }]) {
+    f.advance(invalid);
+    await f.store.refresh();
+    assert.deepEqual(f.store.current().killSwitches, switches);
+  }
+  f.advance(envelope(3, { killSwitches: { localAgentsAutoDetect: false } }));
+  await f.store.refresh();
+  assert.deepEqual(f.store.current().killSwitches, { localAgentsAutoDetect: false });
+  f.advance(envelope(4));
+  await f.store.refresh();
+  assert.deepEqual(f.store.current().killSwitches ?? {}, {});
+});
+
+test('background poll reports verified changes and expiry even with no foreground window', async t => {
+  const f = await fixture(t);
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+  const sent: (string | undefined)[] = [];
+  f.store.start(config => sent.push(config.minAppVersion));
+  t.after(() => f.store.close());
+  await f.store.refresh();
+  assert.deepEqual(sent, [undefined, '9.8.7']);
+  f.advance(envelope(2, { minAppVersion: '9.9.0' }, { expiresAt: iso(3) }), 2);
+  t.mock.timers.tick(120_000);
+  assert.equal(f.urls.length, 2);
+  await f.store.refresh();
+  assert.equal(sent.at(-1), '9.9.0');
+  f.advance(new Error('offline'), 1);
+  t.mock.timers.tick(60_000);
+  assert.equal(sent.at(-1), undefined);
+});

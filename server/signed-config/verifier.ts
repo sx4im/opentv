@@ -38,6 +38,12 @@ export const payloadSchema = z.object({
     communityContentReady: z.boolean().optional(),
     hostedSkillsCatalogEnabled: z.boolean().optional(),
   }).optional(),
+  killSwitches: z.object({
+    openSkydive: z.boolean().optional(),
+    localAgentsAutoDetect: z.boolean().optional(),
+    localH3Install: z.boolean().optional(),
+    autoUpdateDownload: z.boolean().optional(),
+  }).optional(),
   notices: z.array(z.object({ en: message, zh: message.optional() })).max(3).optional(),
   minAppVersion: version.optional(),
   recommendedMinVersion: version.optional(),
@@ -83,10 +89,11 @@ export function verifySignedConfigEnvelope(raw: unknown, root: KeyObject, channe
       !verifyEd25519Canonical(parseEd25519PublicKey(certificate.publicKeySpkiBase64), body, signature)) {
     throw new Error('Invalid signed config');
   }
-  const { channel: target, featureFlags, notices, minAppVersion, recommendedMinVersion } = payloadSchema.parse(body.payload);
+  const { channel: target, featureFlags, killSwitches, notices, minAppVersion, recommendedMinVersion } = payloadSchema.parse(body.payload);
   if (target !== channel) throw new Error('Wrong signed config channel');
   const config: RuntimeConfig = {
     featureFlags: { ...defaultRuntimeConfig.featureFlags, ...featureFlags },
+    ...(killSwitches && { killSwitches }),
     notices: notices ?? [],
     minAppVersion,
     recommendedMinVersion,

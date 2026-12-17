@@ -5,7 +5,7 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { OPENTV_R2_PUBLIC_ORIGIN } from '../../shared/prism-templates.ts';
-import { defaultRuntimeConfig } from '../../shared/runtime-config.ts';
+import { defaultRuntimeConfig, type RuntimeConfig } from '../../shared/runtime-config.ts';
 import { resolveOpenTvHome } from '../mcp/runtime-state.ts';
 import { readBoundedResponse } from '../projects/prism-templates.ts';
 import { renameWithRetry } from '../rename-with-retry.ts';
@@ -16,8 +16,8 @@ const cache = z.strictObject({
   revoked: z.array(z.string().max(128)),
   envelope: z.unknown().optional(),
 });
-const refreshMs = 30 * 60_000;
-const wakeThrottleMs = 5 * 60_000;
+const refreshMs = 2 * 60_000;
+const wakeThrottleMs = 60_000;
 
 interface Options {
   channel: Channel;
@@ -46,6 +46,9 @@ export class RuntimeConfigStore {
   private dirty = false;
   private active?: ReturnType<typeof verifySignedConfigEnvelope>;
   private timer?: NodeJS.Timeout;
+  private expiry?: NodeJS.Timeout;
+  private onChange?: (config: RuntimeConfig) => void;
+  private published?: RuntimeConfig;
   private pending?: Promise<void>;
   private lastAttempt = -Infinity;
   private shutdown = new AbortController();
@@ -72,15 +75,39 @@ export class RuntimeConfigStore {
     return this.active && this.now() < this.active.until ? this.active.config : defaultRuntimeConfig;
   }
 
-  start() {
+  private publish() {
+    if (!this.onChange) return;
+    const config = this.current();
+    if (config === this.published) return;
+    this.published = config;
+    clearTimeout(this.expiry);
+    const until = this.active?.until;
+    if (until && config !== defaultRuntimeConfig) {
+      // Re-arm long lifetimes without overflowing Node's maximum timer delay.
+      const expire = () => {
+        const remaining = until - this.now();
+        if (remaining <= 0) this.publish();
+        else this.expiry = setTimeout(expire, Math.min(remaining, 2_147_483_647)).unref();
+      };
+      this.expiry = setTimeout(expire, Math.min(until - this.now(), 2_147_483_647)).unref();
+    }
+    this.onChange(config);
+  }
+
+  start(onChange?: (config: RuntimeConfig) => void) {
     if (this.timer) return;
     this.shutdown = new AbortController();
+    this.onChange = onChange;
+    this.publish();
     void this.refresh();
     this.timer = setInterval(() => void this.refresh(), refreshMs).unref();
   }
 
   async close() {
     clearInterval(this.timer);
+    clearTimeout(this.expiry);
+    this.onChange = undefined;
+    this.published = undefined;
     this.timer = undefined;
     this.shutdown.abort();
     await this.pending;
@@ -94,6 +121,7 @@ export class RuntimeConfigStore {
     }
     this.lastAttempt = now;
     this.pending = this.download(this.shutdown.signal).finally(async () => {
+      this.publish();
       // Retry a failed atomic write even if the next fetch is offline or a replay.
       if (!this.dirty) return;
       await this.persist();
