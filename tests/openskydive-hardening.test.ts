@@ -314,7 +314,7 @@ test('an explicit start detects POST-only speech using only synthetic silence an
   };
   const routes = voiceCompanionRoutes();
   await routes.request('/status');
-  assert.deepEqual(posts, []);
+  assert.deepEqual([...posts], []);
   const check = await routes.request('/status', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
   assert.equal(check.status, 200);
   assert.equal((await check.json() as { whisperReady: boolean }).whisperReady, true);
