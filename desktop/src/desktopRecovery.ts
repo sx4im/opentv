@@ -9,6 +9,7 @@ import { showRecoveryPage, type Incident } from './recoveryPage.ts';
 import type { startDiagnostics } from './observability.ts';
 
 export function desktopRecovery(options: {
+  tracker?: import('./startup.ts').DesktopTracker;
   diagnostics: Pick<ReturnType<typeof startDiagnostics>,
     'incidentId' | 'exportArchive' | 'openLogs' | 'rendererGone' | 'rendererLoadFailed' | 'rendererHung' | 'serviceUnhealthy'>;
   Window: typeof BrowserWindow;
@@ -175,6 +176,10 @@ export function desktopRecovery(options: {
       },
     });
     guardNavigation(win, () => service.url);
+    void import('./blank-window.ts').then(({ guardBlankWindow }) =>
+      guardBlankWindow(win, () => live() && !paused && !needsLoad && service.url === loadedUrl ? loadedUrl : undefined,
+        reload, options.tracker),
+    ).catch(() => console.warn('Blank window probe unavailable'));
     win.on('closed', () => {
       if (launch && !loadedUrl) abandonedBoot = true;
       view = undefined;

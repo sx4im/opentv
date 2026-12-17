@@ -67,3 +67,59 @@ test('desktop FPS measures short visible windows only, cancels on revoke and nev
   t.mock.timers.tick(60_000);
   assert.equal(typeof frame, 'function');
 });
+
+test('a persistent blank workspace requests one guarded reload, independent of sampling and consent', async t => {
+  const { guardBlankWindow } = await import('../desktop/src/blank-window.ts');
+  const { EventEmitter } = await import('node:events');
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const tick = async (ms: number) => {
+    t.mock.timers.tick(ms);
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  const events: unknown[] = [];
+  const origin = 'http://127.0.0.1:4500';
+  let blank = true;
+  let url = origin + '/private';
+  let reloads = 0;
+  let active = true;
+  const create = (sample: number) => {
+    const webContents = Object.assign(new EventEmitter(), { getURL: () => url, executeJavaScript: async () => blank });
+    const win = Object.assign(new EventEmitter(), {
+      webContents, isDestroyed: () => false, isVisible: () => true, isMinimized: () => false,
+    });
+    guardBlankWindow(win, () => origin, () => { reloads++; },
+      { isActive: () => active, capture: (...args: unknown[]) => { events.push(args); } }, sample);
+    webContents.emit('did-finish-load');
+    return win;
+  };
+  const win = create(0);
+  await tick(15_000);
+  assert.equal(reloads, 0);
+  blank = false;
+  await tick(5000);
+  assert.equal(reloads, 0);
+  blank = true;
+  win.webContents.emit('did-finish-load');
+  await tick(15_000);
+  url = 'https://example.invalid/';
+  await tick(5000);
+  assert.equal(reloads, 0);
+  url = origin;
+  win.webContents.emit('did-finish-load');
+  await tick(15_000);
+  await tick(5000);
+  assert.equal(reloads, 1);
+  assert.deepEqual(events, [['desktop_recovery_event', { reason: 'blank_screen', action: 'reload' }, { surface: 'desktop' }]]);
+  win.webContents.emit('did-finish-load');
+  await tick(15_000);
+  await tick(5000);
+  assert.equal(reloads, 1);
+  active = false;
+  create(0);
+  create(0.9);
+  create(0).emit('closed');
+  await tick(15_000);
+  await tick(5000);
+  assert.equal(reloads, 3);
+  assert.equal(events.length, 1);
+});
