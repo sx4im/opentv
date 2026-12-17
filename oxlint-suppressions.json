@@ -1308,9 +1308,6 @@
     "od/no-error-message-match": {
       "count": 1
     },
-    "od/no-raw-fetch": {
-      "count": 2
-    },
     "od/no-swallowed-catch": {
       "count": 1
     }
@@ -1337,7 +1334,7 @@
       "count": 21
     },
     "od/no-raw-fetch": {
-      "count": 12
+      "count": 2
     },
     "od/no-swallowed-catch": {
       "count": 26

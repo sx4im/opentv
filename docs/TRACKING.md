@@ -50,6 +50,10 @@ OpenDesign TV 的默认站点标识为 `spmA=9`，配置见 [`shared/tracking-co
 
 - 浏览器端启用 `httpPropagation` 插件（`targets: [window.location.origin]`，排除当前 API 前缀下的 `/events` SSE 与 `/tracking/config`，独立运行用 `/api`，平台挂载用 `/api/opentv`），自动向同源 `/api/*` 注入 `X-Tracert-Session-Id` 与 `X-Tracert-Anonymous-Id`；同时 [`web/src/api/client.ts`](../web/src/api/client.ts) 在允许采集时附带 `X-OpenTV-Utm-*` / `X-OpenTV-Ref` 请求头，使前端 `page_view` / `element_viewed` / `element_clicked` / `draft_edited` 与后端 `work_created` / `generation_finished` / `workflow_run_finished` / `export_finished` / `turn_finished` / `feedback_submitted` / `account_sign_in_result` 共享同一会话与归因链路。
 
+### AMR 请求关联
+
+OpenDesign 账号请求仅对正式 API 和 Link 两个精确 HTTPS origin 发送 `X-AMR-Client-Source: opentv` 和 W3C `traceparent`。每次独立生成随机 trace ID 和 span ID，不转发来访标识。仅当入站 v00 请求已采样、使用统计获准且没有 DNT/GPC 时继承 sampled 位，其余为 00。BYOK、第三方源、存储上下行及跨源跳转不附带这些头。网关须另行允许 `opentv` 才能完成归因。
+
 ### 隐私开关、防污染门禁与标识符脱敏
 
 1. **用户开关**：设置中心 `隐私与数据 → 帮助改进 OpenDesign TV`（`userSettings.telemetryEnabled`，新安装默认 `true`，已有配置原值保留）。

@@ -1,3 +1,4 @@
+import { withTraceSampling } from './providers/amr-request.ts';
 import { installDesktopExtraCa } from './desktop-extra-ca.ts';
 import { cleanupLocalIntegrations } from './mcp/cleanup.ts';
 import { ChildProcessRegistry } from './child-processes.ts';
@@ -372,9 +373,7 @@ export async function createServer(
   function turnTelemetry(request: Request): Pick<SendAgentMessageInput, 'onTurnFinished' | 'trackingContext'> {
     try {
       const attribution = extractRequestTrackingContext(request);
-      if (!tracker.isActive() || attribution.dnt) {
-        return { trackingContext: attribution };
-      }
+      if (!tracker.isActive() || attribution.dnt) return { trackingContext: attribution };
       const userId = (options.tracking?.getUserId ?? getCachedAccountUserId)() ?? null;
       const ctx = { ...attribution, userId };
       return {
@@ -438,7 +437,8 @@ export async function createServer(
 
   const app = new Hono();
   const children = new ChildProcessRegistry();
-  app.use('*', (_, next) => children.run(next));
+  app.use('*', (c, next) => children.run(() => withTraceSampling(c.req.raw.headers.get('traceparent'),
+    () => !extractRequestTrackingContext(c.req.raw).dnt && tracker.isActive(), next)));
   // Also covers /api/opentv and the independently mounted billing and remake routes.
   app.use(standaloneApiPrefix + '/*', guardApiRequests(!!options.canAccessProject, options.trustedOrigins));
   const api = new Hono();

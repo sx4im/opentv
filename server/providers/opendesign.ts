@@ -1,3 +1,4 @@
+import { amrHeaders } from './amr-request.ts';
 import { contentPolicyCategory } from '../../shared/content-policy.ts';
 import { LOGIN_TIMEOUT_MS, safeAuthorizationUrl, type LoginError, type AuthStage } from '../../shared/account-login.ts';
 import { loginFields, type PendingLoginState, type Reauthorization, reauthSatisfied, verifyKeptRuntime, VelaLoginProgress } from './vela-login.ts';
@@ -69,6 +70,7 @@ import {
   isLinkTextOutputModel,
   LinkError,
   linkRoot,
+  amrFetch,
   parseUpstreamAvailability,
 } from './link.ts';
 import { mimeTypeFromPath, type ChatMessage } from './atlascloud.ts';
@@ -646,7 +648,7 @@ type AccountRequestOptions = { signal?: AbortSignal; intent?: { target: string }
 
 function requestOpenDesign(input: { kind: 'catalog' } | ({ kind: 'account'; url: string; token: string } & AccountRequestOptions)) {
   const account = input.kind === 'account' ? input : undefined;
-  return fetch(account?.url ?? 'https://go.open-design.ai/models/', {
+  return amrFetch(account?.url ?? 'https://go.open-design.ai/models/', {
     method: account?.intent ? 'POST' : 'GET',
     body: account?.intent ? JSON.stringify(account.intent) : undefined,
     headers: account ? {
@@ -2315,7 +2317,7 @@ export async function fetchExactMediaUsd(
 ) {
   if (!auth.workspaceId || (expectedScope && cachedStatus?.status.accountScope !== expectedScope)) return;
   try {
-    const response = await fetch(`${auth.apiUrl}/api/v1/media/pricing/estimate`, {
+    const response = await amrFetch(`${auth.apiUrl}/api/v1/media/pricing/estimate`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${auth.token}`,
@@ -2337,7 +2339,7 @@ export async function fetchExactMediaUsd(
 async function loadSpeechModel(
   auth: { apiUrl: string; token: string; workspaceId?: string }, modelId: string, original?: ModelDescriptor, signal?: AbortSignal,
 ): Promise<ModelDescriptor> {
-  const response = await fetch(`${auth.apiUrl}/api/v1/media/models/${encodeURIComponent(modelId)}/schema`, {
+  const response = await amrFetch(`${auth.apiUrl}/api/v1/media/models/${encodeURIComponent(modelId)}/schema`, {
     headers: { Authorization: `Bearer ${auth.token}`, ...buildOpenDesignWorkspaceHeaders(auth.workspaceId) },
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(5000)]) : AbortSignal.timeout(5000),
   });
@@ -2409,7 +2411,7 @@ async function listOpenDesignMediaModelsDetailed(
   };
 
   try {
-    const res = await fetch(`${auth.apiUrl}${OPENDESIGN_MODELS_PATH}`, {
+    const res = await amrFetch(`${auth.apiUrl}${OPENDESIGN_MODELS_PATH}`, {
       method: 'GET',
       headers: {
         Authorization: `Bearer ${auth.token}`,
@@ -2530,7 +2532,7 @@ async function uploadOpenDesignReference(
     ...buildOpenDesignWorkspaceHeaders(workspaceId),
   };
 
-  const createRes = await fetch(`${apiBase}/api/v1/media/uploads`, {
+  const createRes = await amrFetch(`${apiBase}/api/v1/media/uploads`, {
     method: 'POST',
     headers: { ...baseHeaders, 'Idempotency-Key': initKey },
     body: JSON.stringify({ size_bytes: bytes.length, mime_type: mimeType }),
@@ -2558,7 +2560,7 @@ async function uploadOpenDesignReference(
     throw new Error(`OpenDesign upload storage PUT failed (HTTP ${putRes.status})`);
   }
 
-  const commitRes = await fetch(`${apiBase}/api/v1/media/uploads/${encodeURIComponent(created.asset_id)}/commit`, {
+  const commitRes = await amrFetch(`${apiBase}/api/v1/media/uploads/${encodeURIComponent(created.asset_id)}/commit`, {
     method: 'POST',
     headers: { ...baseHeaders, 'Idempotency-Key': commitKey },
     body: '{}',
@@ -2777,7 +2779,7 @@ async function pollOpenDesignTask(
     pollCount += 1;
     let res: Response;
     try {
-      res = await fetch(taskUrl, {
+      res = await amrFetch(taskUrl, {
         headers: pollHeaders,
         signal: combinedSignal(30_000, signal),
       });
@@ -3194,7 +3196,7 @@ export async function recoverOpenDesignVideo(
   }
   const taskUrl = `${auth.apiUrl}/api/v1/media/videos/tasks/${encodeURIComponent(order.taskId)}`;
   if (order.status === 'pending') {
-    const res = await fetch(taskUrl, {
+    const res = await amrFetch(taskUrl, {
       headers: { Authorization: `Bearer ${auth.token}`, ...buildOpenDesignWorkspaceHeaders(auth.workspaceId) },
       signal: AbortSignal.timeout(30_000),
     });
@@ -3461,7 +3463,7 @@ export async function generateOpenDesignVideo(opts: {
         'Idempotency-Key': buildRetryIdempotencyKey(baseTaskKey, attempt),
         ...buildOpenDesignWorkspaceHeaders(activeAuth.workspaceId),
       };
-      const submitRes = await fetch(`${activeAuth.apiUrl}/api/v1/media/videos/tasks`, {
+      const submitRes = await amrFetch(`${activeAuth.apiUrl}/api/v1/media/videos/tasks`, {
         method: 'POST',
         headers: postHeaders,
         body: JSON.stringify(payload),
@@ -3688,7 +3690,7 @@ export async function generateOpenDesignAudio(opts: {
 
   await opts.beforeDispatch?.();
   checkChargeAccount(cachedStatus?.status, auth.workspaceId);
-  const submitRes = await fetch(`${auth.apiUrl}${endpoint}`, {
+  const submitRes = await amrFetch(`${auth.apiUrl}${endpoint}`, {
     method: 'POST',
     headers,
     body: JSON.stringify(payload),
@@ -3766,6 +3768,7 @@ export async function generateOpenDesignText(
       headers: {
         ...buildOpenDesignWorkspaceHeaders(workspaceId),
         ...(opts.headers ?? {}),
+        ...amrHeaders(linkBaseUrl),
       },
       model: stripProviderPrefix(opts.model),
       redirect: 'error',

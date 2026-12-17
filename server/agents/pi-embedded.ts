@@ -1,3 +1,4 @@
+import { amrHeaders } from '../providers/amr-request.ts';
 import { activeCharge } from './charge.ts';
 import { mayUseCredits } from '../../shared/agent-action.ts';
 import { agentProviderModelId } from '../../shared/agent-model-id.ts';
@@ -272,6 +273,9 @@ async function executeTurn(turn: PiTurn): Promise<void> {
         throw failure;
       }
       signal.throwIfAborted();
+      if (source.id === 'opentv-vela') {
+        for (const [name, value] of Object.entries(amrHeaders(url))) headers.set(name, value);
+      }
       const response = await fetch(input, { ...init, headers, redirect: 'error' });
       if (!response.ok) {
         failure = await responseError(response, source.id === 'opentv-vela');

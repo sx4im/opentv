@@ -1,3 +1,4 @@
+import { amrHeaders } from './amr-request.ts';
 import { contentPolicyCategory } from '../../shared/content-policy.ts';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
@@ -147,7 +148,7 @@ export function createLinkCatalog() {
       .digest('hex');
     if (refresh || cache?.key !== key || cache.expires <= Date.now()) {
       const timeout = AbortSignal.timeout(10_000);
-      const response = await fetch(linkBaseUrl + '/v1/models', {
+      const response = await amrFetch(linkBaseUrl + '/v1/models', {
         headers: {
           Authorization: 'Bearer ' + apiKey,
           ...(workspaceId ? { 'x-vela-workspace-id': workspaceId } : {}),
@@ -161,4 +162,35 @@ export function createLinkCatalog() {
     }
     return { linkBaseUrl, data: cache.data };
   };
+}
+
+// Only account-provider call sites may use this transport. Fetch otherwise forwards
+// custom headers to the next origin, including signed media storage URLs.
+export async function amrFetch(target: string, init: RequestInit) {
+  const identity = amrHeaders(target);
+  let request = init;
+  if (identity.traceparent) {
+    const headers = new Headers(init.headers);
+    for (const [key, value] of Object.entries(identity)) headers.set(key, value);
+    request = { ...init, headers, redirect: init.redirect === 'error' ? 'error' : 'manual' };
+  }
+  for (let hops = 0; ; hops++) {
+    const response = await fetch(target, request);
+    if (request.redirect !== 'manual' || ![301, 302, 303, 307, 308].includes(response.status)) return response;
+    const location = response.headers.get('location');
+    if (!location) return response;
+    await response.body?.cancel();
+    if (hops >= 20) throw new Error('Too many gateway redirects');
+    const next = new URL(location, target);
+    if (response.status === 303 || (response.status <= 302 && request.method === 'POST')) {
+      const headers = new Headers(request.headers);
+      headers.delete('content-type');
+      request = { ...request, headers, method: 'GET', body: undefined };
+    }
+    if (next.origin !== new URL(target).origin) {
+      if (request.body) throw new Error('Unexpected gateway submission redirect');
+      request = { signal: init.signal };
+    }
+    target = next.href;
+  }
 }
