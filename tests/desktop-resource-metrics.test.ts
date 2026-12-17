@@ -123,3 +123,40 @@ test('a persistent blank workspace requests one guarded reload, independent of s
   assert.equal(reloads, 3);
   assert.equal(events.length, 1);
 });
+
+test('white-screen confirmation cannot cross a route change or reload an editor with a save hook', async t => {
+  const { guardBlankWindow } = await import('../desktop/src/blank-window.ts');
+  const { runInNewContext } = await import('node:vm');
+  const { EventEmitter } = await import('node:events');
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const tick = async (ms: number) => {
+    t.mock.timers.tick(ms);
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  const origin = 'http://localhost:10000';
+  let url = origin;
+  let reloads = 0;
+  const window = { flushCanvasSaves: undefined as undefined | (() => void) };
+  const root = { firstElementChild: null, textContent: '' };
+  const document = { readyState: 'complete', hidden: false, getElementById: (id: string) => id === 'root' && root };
+  const webContents = Object.assign(new EventEmitter(), {
+    getURL: () => url, executeJavaScript: async (code: string) => runInNewContext(code, { document, window }),
+  });
+  guardBlankWindow(Object.assign(new EventEmitter(), {
+    webContents, isDestroyed: () => false, isVisible: () => true, isMinimized: () => false,
+  }), () => origin, () => { reloads++; });
+  await tick(15_000);
+  url += '/other';
+  await tick(5000);
+  assert.equal(reloads, 0);
+  webContents.emit('did-finish-load');
+  window.flushCanvasSaves = () => {};
+  await tick(15_000);
+  await tick(5000);
+  assert.equal(reloads, 0);
+  window.flushCanvasSaves = undefined;
+  webContents.emit('did-finish-load');
+  await tick(15_000);
+  await tick(5000);
+  assert.equal(reloads, 1);
+});

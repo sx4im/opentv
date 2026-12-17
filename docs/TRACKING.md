@@ -289,16 +289,14 @@ OpenDesign 账号请求仅对正式 API 和 Link 两个精确 HTTPS origin 发�
 - `desktop_session_ended` 在下次同渠道启动时回报已成功启动的上一会话。按事件属性 `current_version`、`arch` 和原 `identity.session_id` 归属，采集时的 `context.app_version` 可能已升级。版本无法解析时，当次启动记为 `unknown`，下次启动丢弃无法归属版本的记录。主窗口渲染器 `crashed` / `oom` 或未正常退出且期间发现新 Crashpad `.dmp` 记 `status=crashed`。正常退出、系统关机或注销记 `exited`。无崩溃证据的非正常退出记 `abnormal`，单独观察。只检查文件时间，不读内容、不传文件名或路径。检查本地 Crashpad 目录及当前渠道独立的上传目录。Crashpad 启动失败或转储已清理时，主进程崩溃可能落入 `abnormal`。
 - 用户数据目录 `desktop-session.json` 只保留一条记录（随机会话 UUID、启动时间、版本、渠道、架构和状态）。复用现有匿名安装身份，不新增设备标识。写入、发送和退出时复核授权。检测到撤回、渠道不符或记录损坏时丢弃，不在恢复授权后补发。没有再次启动、创建记录前退出、离线或磁盘故障均可能缺样。
 
-- `desktop_recovery_event` 在主窗口加载完成或重新显示 15 秒后检查 React 根节点，间隔 5 秒复核。仅在前台、服务正常、根节点仍为空且未挂载画布保存钩子时，走已有的保存保护请求重载，每个窗口最多一次。事件只表示尝试，`reason=blank_screen`、`action=reload`，不采集页面内容。撤销使用统计不关闭自愈。
+- `desktop_recovery_event` 在主窗口加载完成或重新显示 15 秒后检查 React 根节点，间隔 5 秒在同一路由复核。仅在前台、服务正常、根节点仍为空且未挂载画布保存钩子时，走已有的保存保护请求重载，每个窗口最多一次。事件只表示尝试，`reason=blank_screen`、`action=reload`，不采集页面内容。撤销使用统计不关闭自愈。
 
 ### 4.8 桌面启动与内存
 
 使用统计授权有效时，桌面 sidecar 和渲染器各独立抽样 5%，首次均等满一分钟，各自每分钟最多一条。两项都走现有 Tracert 队列，沿用环境隔离和撤销授权规则。
 
 - `daemon-health` 仅传 V8 `heap_used_bytes`、`heap_limit_bytes` 和两者之比的整数百分数 `heap_usage_pct`。不含快照。
-- `desktop_fps_sample` 的 `fps` 为两秒内 requestAnimationFrame 间隔数除以实际秒数后取整。隐藏或撤销时丢弃当前窗口，超过五秒的异常窗口不计。
-
-
+- `desktop_fps_sample` 的 `fps` 为两秒内 requestAnimationFrame 间隔数除以实际秒数后取整。隐藏或撤销时丢弃当前窗口，达到五秒的异常窗口不计。
 
 稳定版主进程复用原生更新的 `OpenTvTracker`、授权和环境检查，两项事件都带 `platform`、`arch` 和 `surface=desktop`。开发版、候选版和自动化测试不发送。无项目内容、路径、PID、堆快照或新增持久标识。
 

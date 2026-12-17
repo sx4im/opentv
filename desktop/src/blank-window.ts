@@ -35,19 +35,20 @@ export function guardBlankWindow(
     reset();
     if (done) return;
     const attempt = generation;
-    timer = setTimeout(() => void probe(attempt, false), 15_000);
+    timer = setTimeout(() => void probe(attempt), 15_000);
     timer.unref();
   }
-  async function probe(attempt: number, confirm: boolean) {
+  async function probe(attempt: number, previousUrl?: string) {
     try {
       const origin = current();
       if (done || !origin || win.isDestroyed() || !win.isVisible() || win.isMinimized()) return;
       const url = contents.getURL();
+      if (previousUrl && previousUrl !== url) return;
       if (new URL(url).origin !== new URL(origin).origin || !await contents.executeJavaScript(check)) return;
       if (generation !== attempt || current() !== origin || win.isDestroyed() || !win.isVisible() ||
           win.isMinimized() || contents.getURL() !== url) return;
-      if (!confirm) {
-        timer = setTimeout(() => void probe(attempt, true), 5000);
+      if (!previousUrl) {
+        timer = setTimeout(() => void probe(attempt, url), 5000);
         timer.unref();
         return;
       }
@@ -60,7 +61,7 @@ export function guardBlankWindow(
       }
     } catch {
       // A navigation can destroy the JS context. Only positive checks warrant a reload.
-      reset();
+      if (generation === attempt) reset();
     }
   }
   contents.on('did-finish-load', schedule);
