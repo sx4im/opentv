@@ -17,7 +17,7 @@ import { createStore, useStore, type StoreApi } from 'zustand';
 import { hasConnectionContent, markConnectionChanges } from './canvasRegeneration';
 import { canvasPersistence } from './canvasPersistence';
 import { recoveryFields, type CanvasDraft, type DraftKey } from './canvasDrafts';
-import { rememberCanvasBase } from './reconcileCanvas';
+import { rememberCanvasBase } from './canvasBase';
 import { canvasSaves as standaloneSaves, createCanvasSaves } from './canvasSaves';
 import {
   isSessionSnapshotStale,

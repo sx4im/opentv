@@ -330,3 +330,29 @@ test('undo after a 409 rebase preserves remote additions in the recovery history
   assert.deepEqual(state.getActiveCanvas().nodes, remote.nodes);
   assert.equal(state.getActiveCanvas().name, base.name);
 });
+
+test('a lost deletion response followed by Undo survives a live 409 retry', async t => {
+  const { useAppStore, api, canvasSaves, ApiError } = await loadCanvasStore(t);
+  const node = { id: 'undo-me', type: 'text', data: {}, position: { x: 0, y: 0 } };
+  const base = { projectId: 'p', id: 'a', name: 'Scene', revision: 'one', nodes: [node], edges: [] };
+  useAppStore.setState({ activeProjectId: 'p', activeCanvasId: 'a', canvases: { 'p:a': base } });
+  const state = useAppStore.getState();
+  state.setNodes([], true, true);
+  let disk: CanvasDocument;
+  let attempts = 0;
+  api.getCanvas = async () => disk;
+  api.saveCanvas = async (_: string, doc: CanvasDocument) => {
+    if (!attempts++) {
+      disk = { ...doc, revision: 'two' };
+      throw new TypeError('connection reset after commit');
+    }
+    if (doc.revision !== disk.revision) throw new ApiError('conflict', 409);
+    disk = { ...doc, revision: 'three' };
+    return disk;
+  };
+  assert.equal(await canvasSaves.flushAll(), false);
+  state.undo();
+  assert.equal(await canvasSaves.flushAll(), true);
+  assert.deepEqual(disk!.nodes, [node]);
+  assert.equal(attempts, 3);
+});

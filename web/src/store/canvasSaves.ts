@@ -2,7 +2,7 @@ import { getHost, nativeCanvasFlush } from '../host.ts';
 
 type Save = {
   write: () => Promise<unknown>;
-  retireDraft?: () => void;
+  retireDraft?: (departing?: boolean) => void;
   timer?: ReturnType<typeof setTimeout>;
   inFlight?: Promise<void>;
   failures: number;
@@ -92,7 +92,7 @@ export function createCanvasSaves() {
 
   function nativePageHide() {
     for (const [key, save] of pending) {
-      if (nativeLeave.get(key) === save.retireDraft) save.retireDraft?.();
+      if (nativeLeave.get(key) === save.retireDraft) save.retireDraft?.(true);
     }
     nativeLeave.clear();
   }

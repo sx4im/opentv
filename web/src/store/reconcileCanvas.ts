@@ -1,18 +1,5 @@
 import type { CanvasDocument } from '@shared/types';
-
-// Local snapshots are immutable copies carrying the last server revision.
-// Keep the matching original without retaining evicted canvases.
-const originals = new WeakMap<CanvasDocument, CanvasDocument>();
-
-export function rememberCanvasBase(previous: CanvasDocument | undefined, current: CanvasDocument) {
-  if (!current.revision || originals.has(current)) return;
-  const base = previous?.revision === current.revision ? originals.get(previous) ?? previous : current;
-  originals.set(current, base);
-}
-
-export function canvasBase(canvas: CanvasDocument) {
-  return originals.get(canvas);
-}
+import { originals } from './canvasBase';
 
 function equal(a: unknown, b: unknown) {
   return a === b || JSON.stringify(a) === JSON.stringify(b);
@@ -66,4 +53,13 @@ export function reconcileCanvas(local: CanvasDocument, remote: CanvasDocument, b
   };
   originals.set(merged, remote);
   return merged;
+}
+
+// A 409 can follow a committed PUT whose response never arrived. In that
+// case diff against the actual write, including a subsequent undo of it.
+export function reconcileConflict(current: CanvasDocument, latest: CanvasDocument, previous?: CanvasDocument) {
+  const applied = previous && previous.revision === current.revision &&
+    previous.name === latest.name && equal(previous.nodes, latest.nodes) &&
+    equal(previous.edges, latest.edges) && equal(previous.consistencyLock, latest.consistencyLock);
+  return reconcileCanvas(current, latest, applied ? previous : undefined);
 }

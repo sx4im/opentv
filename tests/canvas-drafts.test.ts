@@ -63,3 +63,22 @@ test('a conflicting recovery reapplies local changes without dropping server add
     fields: { name: latest.name, viewport: latest.viewport, consistencyLock: latest.consistencyLock } }]);
   assert.deepEqual(result.future, []);
 });
+
+test('a renderer without lock ownership information cannot claim another tab’s draft', async t => {
+  const vite = await createTestViteModuleLoader(t);
+  const { availableDrafts } = await vite.ssrLoadModule('/src/store/canvasDrafts.ts');
+  assert.deepEqual(await availableDrafts('local', null), []);
+});
+
+test('native discard survives termination before an IndexedDB delete completes', async t => {
+  const vite = await createTestViteModuleLoader(t);
+  const { noteDiscard, isDiscarded } = await vite.ssrLoadModule('/src/store/canvasDrafts.ts');
+  let marker = '';
+  const preferences = { get: () => marker, set: (_key: string, value: string) => { marker = value; } };
+  noteDiscard('discarded', preferences);
+  assert.ok(isDiscarded('discarded', preferences));
+  assert.ok(!isDiscarded('other', preferences));
+  for (let i = 0; i < 50; i++) noteDiscard('write-' + i, preferences);
+  assert.ok(isDiscarded('write-49', preferences));
+  assert.ok(!isDiscarded('discarded', preferences));
+});

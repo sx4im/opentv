@@ -170,11 +170,13 @@ test('a lost PUT response cannot erase a later undo, and a second tab cannot rep
   const button = '[data-testid="canvas-draft-restore"]';
   await Promise.all([first.waitForSelector(button), second.waitForSelector(button)]);
   const saved = first.waitForResponse(res => res.url() === endpoint && res.request().method() === 'PUT' && res.ok());
+  await first.bringToFront();
   await first.locator(button).click();
   await saved;
   assert.equal((await store.getCanvas(project.id, canvas.id)).nodes[0]?.id, node.id);
   const writes: string[] = [];
   second.on('request', r => { if (r.url() === endpoint && r.method() === 'PUT') writes.push(r.url()); });
+  await second.bringToFront();
   await second.locator(button).click();
   await second.waitForSelector(button, { hidden: true });
   assert.equal(await second.evaluate(() => (window as Window & { flushCanvasSaves?: () => Promise<boolean> }).flushCanvasSaves?.()), true);

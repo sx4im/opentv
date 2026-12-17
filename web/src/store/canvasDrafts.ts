@@ -1,3 +1,4 @@
+import { localPreferences, type Preferences } from './preferences';
 import { reconcileCanvas } from './reconcileCanvas';
 import type { AccountStatus, CanvasDocument } from '@shared/types';
 import type { CanvasHistorySnapshot } from './useAppStore';
@@ -145,24 +146,41 @@ export function removeDraft(key: DraftKey) {
   return transaction(store => store.delete(key));
 }
 
+// Electron can tear down the renderer before a pagehide IDB deletion
+// commits. Remember only opaque write IDs synchronously, never user data.
+const discardedKey = 'discardedCanvasDrafts';
+const writeIds = new WeakMap<DraftKey, string>();
+export function noteDiscard(id: string, preferences: Preferences = localPreferences()) {
+  const ids = (preferences.get(discardedKey) ?? '').split(',').filter(Boolean);
+  preferences.set(discardedKey, [...ids, id].slice(-maxDrafts).join(','));
+}
+
+export function isDiscarded(id?: string, preferences: Preferences = localPreferences()) {
+  return !!id && preferences.get(discardedKey)?.split(',').includes(id);
+}
+
 export async function readDraft(key: DraftKey) {
   const db = await database();
-  const record = await new Promise<{ payload: string; savedAt: number } | undefined>((resolve, reject) => {
+  const record = await new Promise<{ payload: string; savedAt: number; writeId?: string } | undefined>((resolve, reject) => {
     const request = db.transaction('drafts').objectStore('drafts').get(key);
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
+  if (record && isDiscarded(record.writeId)) {
+    await removeDraft(key);
+    return;
+  }
   if (record && record.savedAt >= Date.now() - retention) return decodeDraft(key, record.payload);
 }
 
 const lockPrefix = 'opentv-canvas:';
 let writer: string | undefined;
 
-export async function availableDrafts(scope: string) {
+export async function availableDrafts(scope: string, locks: LockManager | null = navigator.locks) {
+  if (!locks?.query) return [];
   const keys: DraftKey[] = [];
   await transaction(store => prune(store, keys));
-  const locks = await navigator.locks?.query();
-  const live = new Set(locks?.held?.map(lock => lock.name));
+  const live = new Set((await locks.query()).held?.map(lock => lock.name));
   return keys.filter(key => key[0] === scope && key[4] !== writer && !live.has(lockPrefix + key[4]));
 }
 
@@ -175,7 +193,7 @@ export async function claimDraft(key: DraftKey, apply: (draft: CanvasDraft) => b
     const request = store.get(key);
     request.onsuccess = () => {
       const record = request.result;
-      const draft = record && record.savedAt >= Date.now() - retention && decodeDraft(key, record.payload);
+      const draft = record && !isDiscarded(record.writeId) && record.savedAt >= Date.now() - retention && decodeDraft(key, record.payload);
       if (!draft) {
         consumed = true;
         return;
@@ -194,16 +212,27 @@ export async function claimDraft(key: DraftKey, apply: (draft: CanvasDraft) => b
 export function captureDraft(
   key: DraftKey, draft: CanvasDraft, warn: () => void,
 ) {
+  if (!navigator.locks?.query) {
+    warn();
+    return;
+  }
   if (!writer) {
     writer = key[4];
     void navigator.locks?.request(lockPrefix + writer, () => new Promise<void>(() => {})).catch(warn);
   }
-  const retire = () => { void removeDraft(key).catch(warn); };
+  const writeId = writeIds.get(key) ?? crypto.randomUUID();
+  writeIds.set(key, writeId);
+  const retire = (departing?: boolean) => {
+    if (departing) {
+      try { noteDiscard(writeId); } catch { warn(); }
+    }
+    void removeDraft(key).catch(warn);
+  };
   try {
     const payload = encodeDraft(draft.canvas, draft.past, draft.future, draft.base);
     if (payload) {
       void transaction(store => {
-        store.put({ savedAt: Date.now(), payload }, key);
+        store.put({ savedAt: Date.now(), payload, writeId }, key);
         prune(store);
       }).catch(warn);
     } else {
