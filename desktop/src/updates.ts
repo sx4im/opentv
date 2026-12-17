@@ -69,6 +69,7 @@ export function createShutdown(
     state = 'stopping';
     const mode = restart ? 'restart' : 'quit';
     let failed = false;
+    let prepared = !prepareInstall;
     const fail = async (error: unknown) => {
       if (failed) return;
       failed = true;
@@ -87,8 +88,9 @@ export function createShutdown(
       if (prepareInstall) {
         const target = version ?? tracking?.staged()?.target;
         const result = await prepareInstall(mode);
-        if (result.status !== 'ready') {
-          if (target && 'error' in result) {
+        prepared = result.status === 'ready';
+        if (!prepared) {
+          if (target && 'error' in result && (restart || result.status !== 'offline')) {
             tracking?.report({ type: 'install_finished', target, mode, ...failure(result.error) });
           }
           if (restart) {
@@ -102,7 +104,7 @@ export function createShutdown(
       await stop();
       // A download can finish during shutdown. Use the pinned version, never
       // the metadata from a later scheduled check.
-      const staged = restart ? undefined : tracking?.staged();
+      const staged = restart || !prepared ? undefined : tracking?.staged();
       const target = version ?? staged?.target;
       if (target) tracking?.report({ type: 'install_started', target, mode });
       if (tracking) await tracking.flush();
@@ -217,13 +219,14 @@ interface UpdateOptions {
   platform?: NodeJS.Platform;
   arch?: NodeJS.Architecture;
   env?: NodeJS.ProcessEnv;
+  random?: () => number;
   signed?: () => Promise<boolean>;
   load?: () => Promise<Updater>;
 }
 
 export function createDesktopUpdates({
   packaged, channel = 'stable', currentVersion = '', invalidated, changed, required, userData, promptRelease, openExternal, confirmRestart, restartAndInstall, notify,
-  showReady, nativeMacUpdater, report, logger,
+  showReady, nativeMacUpdater, report, logger, random = Math.random,
   platform = process.platform, arch = process.arch, env = process.env, signed = hasDeveloperId,
   load = async () => {
     const { autoUpdater } = (await import('electron-updater')).default;
@@ -277,6 +280,7 @@ export function createDesktopUpdates({
     closing = true;
     const ready = updater;
     let armed = false;
+    let offline = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       if (!ready) return { status: 'withdrawn' };
@@ -286,9 +290,12 @@ export function createDesktopUpdates({
       if (!downloaded) return { status: 'withdrawn' };
       const fresh = await Promise.race([
         ready.checkForUpdates(),
-        new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 8000).unref(); }),
+        new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 3000).unref(); }),
       ]);
-      if (!fresh) return { status: 'offline', error: new Error('Update check offline') };
+      if (!fresh) {
+        offline = true;
+        return { status: 'offline', error: new Error('Update check offline') };
+      }
       if (!fresh.isUpdateAvailable || fresh.updateInfo.version !== downloaded || payloadIdentity(fresh.updateInfo) !== payloads) {
         return { status: 'withdrawn' };
       }
@@ -297,12 +304,13 @@ export function createDesktopUpdates({
       armed = true;
       return { status: 'ready' };
     } catch (error) {
-      return { status: updateErrorCategory(error) === 'network' ? 'offline' : 'failed', error };
+      offline = updateErrorCategory(error) === 'network';
+      return { status: offline ? 'offline' : 'failed', error };
     } finally {
       clearTimeout(timer);
       if (!armed) {
         if (mode === 'restart') closing = false;
-        if (downloaded) invalidate();
+        if (downloaded && !offline) invalidate();
       }
     }
   }
@@ -502,7 +510,11 @@ export function createDesktopUpdates({
     if (!enabled) return () => {};
     startup = setTimeout(() => { void check('startup').catch(() => {}); }, 12_000);
     const recheck = () => { void check('scheduled').catch(() => {}); };
-    const interval = setInterval(recheck, 4 * 60 * 60 * 1000);
+    const schedule = (): ReturnType<typeof setTimeout> => setTimeout(() => {
+      interval = schedule();
+      recheck();
+    }, (240 + (random() - 0.5) * 30) * 60_000);
+    let interval = schedule();
     let wake: ReturnType<typeof setTimeout> | undefined;
     const resume = () => {
       clearTimeout(wake);
@@ -511,7 +523,7 @@ export function createDesktopUpdates({
     monitor.on('resume', resume);
     return () => {
       clearTimeout(startup);
-      clearInterval(interval);
+      clearTimeout(interval);
       clearTimeout(retry);
       clearTimeout(wake);
       monitor.removeListener('resume', resume);
