@@ -31,6 +31,7 @@ export function createUpdateTracking(
   appRoot: string, userData: string, version: string,
   tracker = createDesktopTracker(appRoot, version), channel: 'stable' | 'test' = 'stable',
 ) {
+  const receipts = path.join(userData, 'pending-update-results.json');
   const marker = path.join(userData, 'pending-update.json');
   const updateVersion = (value?: string) => channel === 'test' && typeof value === 'string' &&
     /^v?\d{1,9}\.\d{1,9}\.\d{1,9}-test\.\d{1,9}$/.test(value) ? value.replace(/^v/, '') : releaseVersion(value);
@@ -86,15 +87,15 @@ export function createUpdateTracking(
     }, ctx);
   }
 
-  function save(value: object) {
+  function save(value: object, file = marker) {
     try {
-      writeFileSync(marker, JSON.stringify(value), { mode: 0o600 });
+      writeFileSync(file, JSON.stringify(value), { mode: 0o600 });
     } catch { /* fail-open: a read-only profile cannot block an update. */ }
   }
 
-  function remove() {
+  function remove(file = marker) {
     try {
-      unlinkSync(marker);
+      unlinkSync(file);
     } catch { /* fail-open: there may be no pending install. */ }
   }
 
@@ -130,12 +131,23 @@ export function createUpdateTracking(
 
   // Consume the old marker once. Pin the first-launch outcome if the collector
   // is offline so a later manual upgrade cannot turn a failure into a success.
-  let replayPending = false;
-  let confirming: Promise<unknown> | undefined;
-  try {
-    const raw = readFileSync(marker, 'utf8');
-    remove();
-    const pending = JSON.parse(raw);
+  function read(file: string) {
+    try {
+      const data = readFileSync(file, 'utf8');
+      remove(file);
+      return JSON.parse(data);
+    } catch {
+      // fail-open: a missing or malformed marker does not affect startup.
+      return undefined;
+    }
+  }
+
+  const saved = read(receipts);
+  const backlog: object[] = [];
+  const attempts = Array.isArray(saved) ? saved.slice(-8) : [];
+  attempts.push(read(marker));
+  for (const pending of attempts) {
+    if (!pending || typeof pending !== 'object') continue;
     const target = updateVersion(pending.target);
     const mode = pending.mode;
     const from = updateVersion(pending.from) ?? 'unknown';
@@ -151,32 +163,27 @@ export function createUpdateTracking(
       capture(error
         ? { type: 'install_finished', mode, target, outcome: 'failure', error_category: error }
         : { type: 'install_finished', mode, target, outcome: 'success' }, from, startedAt, observed, observedAt);
-      confirming = drain().then(result => {
-        if (!install && result?.status === 'pending' && tracker.isActive()) {
-          replayPending = true;
-          save({ target, mode, from, startedAt, observed, observedAt, retryStart, error_category: error });
-        }
-      });
+      backlog.push({ target, mode, from, startedAt, observed, observedAt, retryStart, error_category: error });
     }
-  } catch { /* fail-open: missing or malformed markers do not affect startup. */ }
+  }
+
+  // Keep completed observations separate from the next install attempt.
+  const confirming = backlog.length ? drain().then(result => {
+    if (result?.status === 'pending' && tracker.isActive()) save(backlog.slice(-8), receipts);
+  }) : undefined;
 
   async function flush() {
     await confirming;
     if (!tracker.isActive()) {
-      if (install || replayPending) remove();
+      if (install) remove();
+      if (backlog.length) remove(receipts);
       return;
     }
-    if (!install) {
-      const result = await tracker.flush(1000);
-      if (!install && replayPending && (result?.status === 'confirmed' || !tracker.isActive())) {
-        remove();
-        replayPending = false;
-      }
-      return result;
-    }
-    const result = await drain();
-    if (!tracker.isActive()) remove();
-    else if (result?.status === 'pending') {
+    const result = await (install ? drain() : tracker.flush(1000));
+    const active = tracker.isActive();
+    if (backlog.length && (result?.status === 'confirmed' || !active)) remove(receipts);
+    if (install && !active) remove();
+    else if (install && result?.status === 'pending') {
       install.retryStart = true;
       save(install);
     }

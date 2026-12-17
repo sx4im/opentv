@@ -177,3 +177,23 @@ it('an offline preflight cannot erase an earlier install confirmation awaiting d
   assert.equal(events[0]?.target_version, '0.1.4');
   assert.equal(events[0]?.outcome, 'success');
 });
+
+it('retains a pending first-launch receipt across a second update in the same session', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'opentv-sequential-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const tracker = new OpenTvTracker({ spmA: null });
+  const events: Record<string, unknown>[] = [];
+  tracker.isActive = () => true;
+  tracker.capture = (event, props) => events.push({ event, ...props });
+  tracker.flush = async () => ({ accepted: 0, duplicate: 0, dropped: 0, rejected: 0, pending: 1, status: 'pending' });
+  const launch = (version: string) => createUpdateTracking(dir, dir, version, tracker);
+  launch('0.1.3').report({ type: 'install_started', target: '0.1.4', mode: 'quit' });
+  const next = launch('0.1.4');
+  await next.flush();
+  next.report({ type: 'install_started', target: '0.1.5', mode: 'restart' });
+  await next.flush();
+  events.length = 0;
+  tracker.flush = async () => ({ accepted: 3, duplicate: 0, dropped: 0, rejected: 0, pending: 0, status: 'confirmed' });
+  await launch('0.1.5').flush();
+  assert.deepEqual(events.filter(e => e.event === 'desktop_update_install_finished').map(e => e.current_version), ['0.1.4', '0.1.5']);
+});

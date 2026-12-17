@@ -363,10 +363,7 @@ export function createDesktopUpdates({
     const location = platform === 'darwin' ? await macLocation?.() : undefined;
     // An unsupported location blocks the payload, never the minimum-version policy.
     const blocked = location && location !== 'applications';
-    if (blocked) {
-      report?.({ type: 'install_skipped', reason: 'location', install_location: location });
-      if (downloaded) invalidate();
-    }
+    if (blocked && downloaded) invalidate();
     const check = { trigger, ...(location && { install_location: location }), metadata_only: !canInstall || Boolean(blocked || downloaded) };
     report?.({ type: 'check_started', ...check });
     let result;
@@ -423,7 +420,12 @@ export function createDesktopUpdates({
         ? (result.isUpdateAvailable ? version : String(floor)) : undefined;
       if (previous !== mandatoryTarget) changed?.();
     }
-    if (blocked) return mandatoryTarget ? enforce(mandatoryTarget, true) : 'move';
+    if (blocked) {
+      if (result?.isUpdateAvailable && version) {
+        report?.({ type: 'install_skipped', target: version, reason: 'location', install_location: location });
+      }
+      return mandatoryTarget ? enforce(mandatoryTarget, true) : 'move';
+    }
     if (downloaded) return mandatoryTarget ? enforce(mandatoryTarget) : manual ? offerRestart(updater, downloaded) : undefined;
     if (mandatoryTarget && !result?.isUpdateAvailable) return enforce(mandatoryTarget);
     if (!result) return 'failed';

@@ -281,3 +281,22 @@ test('an ineligible Mac still checks the mandatory floor without arming or downl
   assert.deepEqual(prompts, [['0.1.4', false, 'https://releases.open-design.ai/opentv/desktop/stable/latest/OpenDesign-TV-mac-' + process.arch + '.dmg']]);
   assert.equal(updates.staged, undefined);
 });
+
+test('location skips count only available updates, never a current or unreachable feed', async () => {
+  const events = [];
+  const updater = Object.assign(new EventEmitter(), {
+    async checkForUpdates() { return { isUpdateAvailable: false, updateInfo: { version: '0.1.3' } }; },
+  });
+  const updates = createDesktopUpdates({
+    packaged: true, platform: 'darwin', signed: async () => true, macLocation: async () => 'outside',
+    report: event => events.push(event), load: async () => updater,
+  });
+  await updates.check('scheduled');
+  updater.checkForUpdates = async () => { throw new Error('offline'); };
+  await updates.check('scheduled');
+  updater.checkForUpdates = async () => ({ isUpdateAvailable: true, updateInfo: { version: '0.1.4' } });
+  await updates.check('scheduled');
+  assert.deepEqual(events.filter(e => e.type === 'install_skipped'), [
+    { type: 'install_skipped', target: '0.1.4', reason: 'location', install_location: 'outside' },
+  ]);
+});
