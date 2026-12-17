@@ -370,3 +370,20 @@ test('generic validation errors do not identify a recognizer but an audio field 
     assert.deepEqual([status.sensevoiceReady, status.whisperReady], [true, false]);
   }
 });
+
+test('speech startup supports media-type validation and plain text missing-file responses', async t => {
+  t.after(() => { upstream = undefined; });
+  upstream = (url, init) => {
+    if (url.port === '8081' && new Headers(init?.headers).get('content-type') === 'audio/wav') {
+      return new Response('Missing audio', { status: 400 });
+    }
+    if (url.port === '8080' && init?.body instanceof FormData && init.body.get('model') === 'whisper-1') {
+      return new Response('file is required', { status: 422 });
+    }
+    return new Response('Unsupported Media Type', { status: 415 });
+  };
+  const status = await (await voiceCompanionRoutes().request('/status', { method: 'POST' })).json() as {
+    sensevoiceReady: boolean; whisperReady: boolean;
+  };
+  assert.deepEqual([status.sensevoiceReady, status.whisperReady], [true, true]);
+});

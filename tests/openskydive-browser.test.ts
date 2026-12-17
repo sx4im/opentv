@@ -15,7 +15,7 @@ declare global {
     speech: {
       sensevoiceReady: boolean; whisperReady: boolean; streamingAsrReady: boolean;
       checkMethod?: string; status: number; transcribe: number; microphones: number; stopped: number;
-      socketClosed?: boolean; socketAvailable?: boolean; response: number; speak(): void; partial(text: string): void; turns: string[];
+      disconnect?: () => void; socketClosed?: boolean; socketAvailable?: boolean; response: number; speak(): void; partial(text: string): void; turns: string[];
     };
   }
 }
@@ -234,6 +234,7 @@ async function openLocalMic(t: TestContext, engine: 'stream' | 'local') {
         readyState = 1;
         send() {}
         constructor() {
+          window.speech.disconnect = () => { this.readyState = 3; };
           partial = text => this.onmessage?.({ data: JSON.stringify({ type: 'partial', text }) });
           queueMicrotask(() => (window.speech.socketAvailable ?? speech.streamingAsrReady) ? this.onopen?.() : this.onerror?.());
         }
@@ -365,5 +366,24 @@ test('cancelling a pending microphone permission request closes the ASR socket i
   await page.waitForFunction(() => window.speech.microphones === 1);
   await page.click('.otv-sk-circle-btn.is-stop');
   assert.equal(await page.evaluate(() => window.speech.socketClosed), true);
+  assert.deepEqual(errors, []);
+});
+
+test('a stream that disconnects during microphone setup falls back to a ready local model', micTest, async t => {
+  const { page, errors } = await openLocalMic(t, 'stream');
+  await page.evaluate(() => {
+    window.speech.streamingAsrReady = true;
+    window.speech.sensevoiceReady = true;
+    const capture = navigator.mediaDevices.getUserMedia;
+    navigator.mediaDevices.getUserMedia = async () => {
+      window.speech.disconnect?.();
+      return capture();
+    };
+  });
+  await page.click('.otv-sk-circle-btn.is-mic');
+  await page.waitForFunction(() => /microphone|SenseVoice/i.test(document.querySelector('.otv-sk-sub')!.textContent));
+  assert.match(await page.$eval('.otv-sk-sub', el => el.textContent), /SenseVoice/);
+  await page.evaluate(() => window.speech.speak());
+  assert.equal(await page.evaluate(() => window.speech.transcribe), 1);
   assert.deepEqual(errors, []);
 });
