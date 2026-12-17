@@ -185,7 +185,7 @@ const sidecar: DesktopSidecarManager = new DesktopSidecarManager({
   extraCa, diagnostics: diagnostics.sidecar, storage: safeStorage, cacheDir,
   onSpawn: () => timing.mark('sidecar_spawn'),
   onRuntimeConfig(config) {
-    if (config.killSwitches?.openSkydive === false) guideModule?.closePermissionGuideWindow();
+    if (config.killSwitches?.openSkydive === false) guideModule?.stopVoiceWindows();
     updates?.applyRuntimeConfig(config);
   },
   resolveProxy: async url => {
@@ -593,7 +593,6 @@ function registerIpc(): void {
     if (strings() !== menuStrings) installMenu();
   });
 
-  // Permission guide IPC is validated and served by the lazily loaded guide module; main-only channels stay restricted.
   const guideAllowed = (event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent, name: string) =>
     voiceEnabled() && (fromMain(event) || !['get-native-permissions', 'capture-window', 'cursor-overlay'].includes(name) && guideModule?.isPermissionGuideSender(event.sender));
   const guideHost: PermissionIpcHost = {

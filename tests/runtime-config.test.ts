@@ -417,7 +417,11 @@ test('desktop hides direct pricing before page load, renders notices as text, an
   await page.$eval('.otv-sk-mini-orb', el => (el as HTMLElement).click());
   await page.$eval('.otv-sk-pill-main', el => (el as HTMLElement).click());
   await page.waitForSelector('.otv-sk-toggle');
+  await page.$eval('.otv-sk-toggle.is-on', el => (el as HTMLElement).click());
+  await page.waitForSelector('.otv-sk-toggle:not(.is-on)');
   await page.$eval('.otv-sk-toggle', el => (el as HTMLElement).click());
+  await page.waitForSelector('.otv-sk-sensor.is-screen');
+  await page.$eval('.otv-sk-pill-main', el => (el as HTMLElement).click());
   await page.waitForSelector('.otv-sk-toggle', { hidden: true });
   await page.evaluate(() => Object.defineProperty(document, 'hidden', { value: true, configurable: true }));
   f.advance(envelope(5, { killSwitches: { openSkydive: false }, notices: Array.from({ length: 3 }, () => ({ en: 'Maintenance '.repeat(20) })) }));

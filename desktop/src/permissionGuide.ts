@@ -40,6 +40,8 @@ export interface NativePermissionStatus {
 
 let guideWindow: ElectronBrowserWindow | null = null;
 let guideGeneration = 0;
+let voiceGeneration = 0;
+let closeOverlay: (() => void) | undefined;
 let pollTimer: NodeJS.Timeout | null = null;
 let autoCloseTimer: NodeJS.Timeout | null = null;
 let activePane: PermissionPane = 'accessibility';
@@ -415,6 +417,12 @@ export function isPermissionGuideSender(sender: unknown): boolean {
   return Boolean(guideWindow && !guideWindow.isDestroyed() && sender === guideWindow.webContents);
 }
 
+export function stopVoiceWindows(): void {
+  voiceGeneration++;
+  closeOverlay?.();
+  closePermissionGuideWindow();
+}
+
 export function closePermissionGuideWindow(): void {
   // A policy close can arrive while System Settings is opening, before a window exists.
   guideGeneration++;
@@ -641,15 +649,20 @@ export function handlePermissionIpc(
   args: unknown[],
 ): unknown {
   if (!host.fromMain(event) && (MAIN_ONLY_PERMISSION_CHANNELS.has(channel) || !isPermissionGuideSender(event.sender))) return;
+  const generation = voiceGeneration;
   switch (channel) {
     case 'get-native-permissions':
       return readNativeMacPermissions(systemPreferences);
     case 'capture-window':
-      return captureWindowJpeg(host.mainWindow());
+      return captureWindowJpeg(host.mainWindow()).then(frame => generation === voiceGeneration ? frame : null);
     case 'cursor-overlay': {
       const payload = sanitizeCursorOverlayPayload(args[0]);
       if (!payload) return;
-      return import('./cursorOverlay.ts').then(mod => mod.updateSystemCursorOverlay(payload, host.mainWindow()));
+      return import('./cursorOverlay.ts').then(mod => {
+        if (generation !== voiceGeneration) return;
+        closeOverlay = mod.closeCursorOverlayWindow;
+        return mod.updateSystemCursorOverlay(payload, host.mainWindow());
+      });
     }
     case 'open-permission-guide': {
       const [pane, locale] = args as [PermissionPane | undefined, string | undefined];

@@ -10,7 +10,7 @@ test('macOS permission guide registers TCC, auto-returns on active permission gr
   const url = new URL('../src/permissionGuide.ts', import.meta.url);
   const require = createRequire(url);
   const { code } = transformSync(await readFile(url, 'utf8'), {
-    loader: 'ts', format: 'cjs', platform: 'node',
+    loader: 'ts', format: 'cjs', platform: 'node', supported: { 'dynamic-import': false },
   });
   let accessibility = false;
   let screenCapture = false;
@@ -54,10 +54,15 @@ test('macOS permission guide registers TCC, auto-returns on active permission gr
   };
   const electronMock = { ...electronApi, app: { relaunch() {}, exit() {} }, desktopCapturer: { getSources: async () => [] } };
   const mod = { exports: {} };
+  let overlayVisible = false;
+  const overlay = {
+    updateSystemCursorOverlay() { overlayVisible = true; },
+    closeCursorOverlayWindow() { overlayVisible = false; },
+  };
   runInNewContext(code, {
     module: mod,
     exports: mod.exports,
-    require: id => (id === 'electron' ? electronMock : require(id)),
+    require: id => id === './cursorOverlay.ts' ? overlay : id === 'electron' ? electronMock : require(id),
     process: { platform: 'darwin', execPath: '/Applications/OpenDesign TV.app/Contents/MacOS/OpenDesign TV' },
     setTimeout, clearTimeout, setInterval, clearInterval,
   });
@@ -157,5 +162,20 @@ test('macOS permission guide registers TCC, auto-returns on active permission gr
     });
     assert.equal(guideWindows[3].isDestroyed(), true);
     assert.equal(guideWindows[3].shown, undefined);
+  });
+  await t.test('disabling voice revokes a pending window capture and closes or cancels cursor overlays', async () => {
+    mainWin.webContents = { capturePage: async () => ({
+      isEmpty: () => false, getSize: () => ({ width: 100 }), toJPEG: () => Buffer.from('image'),
+    }) };
+    const verified = { ...host, fromMain: () => true };
+    const show = () => handlePermissionIpc(verified, 'cursor-overlay', guideEvent, [{ action: 'move' }]);
+    await show();
+    assert.equal(overlayVisible, true);
+    const frame = handlePermissionIpc(verified, 'capture-window', guideEvent, []);
+    const pending = show();
+    mod.exports.stopVoiceWindows();
+    await pending;
+    assert.equal(overlayVisible, false);
+    assert.equal(await frame, null);
   });
 });
