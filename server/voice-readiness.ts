@@ -26,7 +26,7 @@ export async function probeVoiceService(endpoint: string, kind: 'sensevoice' | '
   }
   // GET can hit an unrelated landing page or miss a POST-only route. On
   // explicit start use the configured protocol without sending user audio.
-  const init: RequestInit = { method: starting ? 'POST' : 'GET', signal, redirect: 'error' };
+  const init: RequestInit = { method: starting ? 'POST' : 'GET', signal };
   if (starting && kind === 'whisper') {
     const form = new FormData();
     form.set('model', 'whisper-1');
