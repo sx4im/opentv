@@ -803,6 +803,7 @@ export interface AppState {
   billing: BillingSummary;
   standalone: boolean;
   runtimeConfig: RuntimeConfig;
+  restoringAgents?: boolean;
   canLogin: boolean;
   canLogout: boolean;
   modelDefaults: Record<string, string>;

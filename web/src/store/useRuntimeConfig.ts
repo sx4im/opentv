@@ -21,11 +21,16 @@ export function useRuntimeConfig(hosted: boolean) {
         if (!response.ok) return;
         const runtimeConfig: RuntimeConfig = await response.json();
         if (controller.signal.aborted || !runtimeConfig?.featureFlags || !Array.isArray(runtimeConfig.notices)) return;
-        if (JSON.stringify(runtimeConfig) === JSON.stringify(useAppStore.getState().runtimeConfig)) return;
+        const previous = useAppStore.getState().runtimeConfig;
+        if (JSON.stringify(runtimeConfig) === JSON.stringify(previous)) return;
+        const restore = previous.killSwitches?.localAgentsAutoDetect === false &&
+          runtimeConfig.killSwitches?.localAgentsAutoDetect !== false;
         useAppStore.setState(state => ({
           runtimeConfig,
+          ...(restore && { restoringAgents: true }),
           ...(!runtimeConfig.featureFlags.pricingPageEnabled && state.modal?.kind === 'pricing' && { modal: null }),
         }));
+        if (restore) void useAppStore.getState().refreshAgents();
       } catch {
         // Keep the previous snapshot if the local sidecar is restarting.
       } finally {

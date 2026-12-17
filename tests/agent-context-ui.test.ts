@@ -1252,6 +1252,7 @@ test('deleting a custom Agent removes it locally when the discovery endpoint is 
   api.listLocalAgents = () => { started.resolve(); return late.promise; };
   const scanning = store.getState().refreshAgents(true);
   await started.promise;
+  api.listLocalAgents = async () => { throw new Error('Temporarily disabled'); };
   store.setState({ runtimeConfig: disabled });
   api.deleteCustomAgent = async () => {};
   await store.getState().deleteCustomAgent(removed.id);
@@ -1300,6 +1301,12 @@ test('a cold start without discovery keeps the saved CLI model for a new turn on
   store.setState({ runtimeConfig: { ...config, killSwitches: { localAgentsAutoDetect: false } } });
   assert.equal(homeModel('claude'), '');
   assert.equal(homeModel('codex'), 'model');
+  store.setState({ runtimeConfig: config, restoringAgents: true });
+  assert.equal(homeModel('codex'), 'model');
+  api.listLocalAgents = async () => [{ id: 'codex', models: ['model'] }];
+  assert.equal(await store.getState().refreshAgents(), true);
+  assert.equal(store.getState().restoringAgents, false);
+  store.setState({ localAgents: [], runtimeConfig: { ...config, killSwitches: { localAgentsAutoDetect: false } } });
   const created: string[] = [];
   api.createAgentSession = async (_: string, opts: { agentId: string; modelId: string }) => {
     created.push(opts.agentId, opts.modelId);

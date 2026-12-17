@@ -465,6 +465,12 @@ test('desktop hides direct pricing before page load, renders notices as text, an
   const panel = '[data-testid="settings-agents-panel"]';
   assert.equal(await page.$eval(panel + ' .otv-sc-list-footer button', el => (el as HTMLButtonElement).disabled), true);
   assert.equal(await page.$(panel + ' [data-testid="local-agent-inspect-btn"]:enabled'), null);
+  const restored = page.waitForResponse(res => new URL(res.url()).pathname === '/api/agents' && res.ok(), { timeout: 5000 });
+  f.advance(envelope(8));
+  await f.store.refresh();
+  await wake();
+  await restored;
+  await page.waitForSelector(rescan + ':enabled');
 });
 
 test('signed kill switches are optional, bounded, sticky on failure and reversible', async t => {

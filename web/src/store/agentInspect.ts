@@ -109,6 +109,7 @@ export async function refreshAgents(store: StoreApi<AppState>, selectableAgents:
   const discovered = await api.listLocalAgents(refresh);
   if (disabled()) return false;
   store.setState({
+    restoringAgents: false,
     localAgents: selectableAgents(discovered),
     allLocalAgents: discovered,
     customAgents: discovered.filter(a => a.isCustom),

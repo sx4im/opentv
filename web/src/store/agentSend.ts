@@ -37,8 +37,8 @@ function agentDestination(state: AppState, session?: AgentSession, implicitModel
   if (agentId !== 'opentv-native') {
     const cli = state.localAgents.find(agent => agent.id === agentId);
     const saved = defaults?.agentId === agentId ? defaults.modelId : undefined;
-    const discoveryOff = state.runtimeConfig.killSwitches?.localAgentsAutoDetect === false;
-    const modelId = selectCliModels(cli, selected, defaults?.modelId, discoveryOff ? saved : undefined).selectedModelId;
+    const useSaved = state.restoringAgents || state.runtimeConfig.killSwitches?.localAgentsAutoDetect === false;
+    const modelId = selectCliModels(cli, selected, defaults?.modelId, useSaved ? saved : undefined).selectedModelId;
     return { agentId, modelId: bound ?? modelId };
   }
   const selection = selectTextModels(
