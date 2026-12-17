@@ -2400,7 +2400,7 @@ export function VoiceCompanion() {
     try {
       const ws = await connectStreamingAsr(status.streamingAsrWsUrl);
       socket = ws;
-      const { stream, ctx, source, processor } = await openVoiceCapture(signal);
+      const { stream, ctx, source, processor } = await openVoiceCapture(signal, ws);
       micDesiredRef.current = true;
       wsRef.current = ws;
       streamRef.current = stream;

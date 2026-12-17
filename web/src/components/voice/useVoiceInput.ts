@@ -69,13 +69,17 @@ export function useVoiceInput(engine: OpenSkydiveSttEngine, locale: string) {
   return { micNotice, setMicNotice, checkVoiceInput, cancelStart };
 }
 
-export async function openVoiceCapture(signal: AbortSignal) {
+export async function openVoiceCapture(signal: AbortSignal, socket?: WebSocket) {
   signal.throwIfAborted();
+  // The browser can leave its permission prompt pending indefinitely.
+  const closePendingSocket = () => socket?.close();
+  if (socket) signal.addEventListener('abort', closePendingSocket, { once: true });
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-  });
+  }).finally(() => signal.removeEventListener('abort', closePendingSocket));
   try {
     signal.throwIfAborted();
+    if (socket && socket.readyState !== WebSocket.OPEN) throw new Error('ASR disconnected during microphone setup');
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     const ctx = new AudioCtx();
     const source = ctx.createMediaStreamSource(stream);

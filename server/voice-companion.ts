@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { Hono } from 'hono';
+import { probeVoiceService } from './voice-readiness.ts';
 import { runCommand as execFileAsync } from './child-processes.ts';
 import { resolveOpenSkydiveHome } from './openskydive-home.ts';
 import type { ProviderService } from './providers/store.ts';
@@ -1154,25 +1155,6 @@ async function planTurnWithCloudRouter(input: {
     ...parsePlannerJson(raw, input.transcript, true),
     source: 'llm',
   };
-}
-
-async function probeVoiceService(endpoint: string, kind: 'transcription' | 'stream' | 'health', request: typeof fetch, starting = false) {
-  const signal = AbortSignal.timeout(800);
-  if (kind !== 'transcription') {
-    const service = await request(`${endpoint}/`, { signal });
-    return service.ok || (kind === 'stream' && service.status === 426);
-  }
-  // GET can hit an unrelated landing page or miss a POST-only route. On
-  // explicit start check for missing-input validation without sending audio.
-  const route = await request(endpoint, { method: starting ? 'POST' : 'GET', signal, redirect: 'error' });
-  const html = /text\/html|application\/xhtml/i.test(route.headers.get('content-type') ?? '');
-  if (starting) {
-    if (html) return false;
-    if ([400, 415, 422].includes(route.status)) return true;
-    return route.ok && typeof (await route.json())?.text === 'string';
-  }
-  const allow = route.headers.get('allow');
-  return (route.ok && !html) || (route.status === 405 && (!allow || /\bPOST\b/i.test(allow)));
 }
 
 export function voiceCompanionRoutes(providers?: ProviderService): Hono {
