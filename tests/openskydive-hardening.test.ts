@@ -17,11 +17,11 @@ delete process.env.OPENDESIGN_AMR_API_KEY;
 
 const realFetch = globalThis.fetch;
 const requests: Array<{ url: string; authorization?: string | null }> = [];
-let upstream: ((url: URL) => Response | undefined) | undefined;
+let upstream: ((url: URL, init?: RequestInit) => Response | undefined) | undefined;
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const url = new URL(input instanceof Request ? input.url : String(input));
   requests.push({ url: url.href, authorization: new Headers(init?.headers).get('authorization') });
-  const response = upstream?.(url);
+  const response = upstream?.(url, init);
   if (response) return response;
   throw new TypeError('fetch failed');
 }) as typeof fetch;
@@ -300,4 +300,36 @@ test('an unrelated landing page does not provide local speech recognition', asyn
     ? new Response('Welcome') : new Response(null, { status: 404 });
   const status = await (await voiceCompanionRoutes().request('/status')).json() as { localSttName: string };
   assert.equal(status.localSttName, 'none');
+});
+
+test('an explicit start detects POST-only speech without sending audio or probing on drawer refresh', async t => {
+  t.after(() => { upstream = undefined; });
+  const posts: (BodyInit | null | undefined)[] = [];
+  upstream = (url, init) => {
+    if (url.port !== '8080' || url.pathname !== '/v1/audio/transcriptions') return undefined;
+    if (init?.method !== 'POST') return new Response(null, { status: 404 });
+    posts.push(init.body);
+    return init.body ? Response.json({ text: 'hello' }) : Response.json({ error: 'missing file' }, { status: 422 });
+  };
+  const routes = voiceCompanionRoutes();
+  await routes.request('/status');
+  assert.deepEqual(posts, []);
+  const check = await routes.request('/status', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  assert.equal(check.status, 200);
+  assert.equal((await check.json() as { whisperReady: boolean }).whisperReady, true);
+  assert.deepEqual(posts, [undefined]);
+  const result = await routes.request('/transcribe', {
+    method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: new Uint8Array(128),
+  });
+  assert.equal((await result.json() as { text: string }).text, 'hello');
+});
+
+test('a catch-all HTML shell is not an ASR endpoint', async t => {
+  t.after(() => { upstream = undefined; });
+  upstream = () => new Response('<html>Other app</html>', { headers: { 'Content-Type': 'text/html' } });
+  const routes = voiceCompanionRoutes();
+  for (const method of ['GET', 'POST']) {
+    const status = await (await routes.request('/status', { method })).json() as { whisperReady: boolean; sensevoiceReady: boolean };
+    assert.deepEqual([status.whisperReady, status.sensevoiceReady], [false, false]);
+  }
 });

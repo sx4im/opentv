@@ -14,7 +14,7 @@ declare global {
     writeOpenSkydivePrefs(prefs: { hidden?: boolean; sttEngine?: 'stream' | 'local' }): void;
     speech: {
       sensevoiceReady: boolean; whisperReady: boolean; streamingAsrReady: boolean;
-      status: number; transcribe: number; microphones: number; stopped: number;
+      checkMethod?: string; status: number; transcribe: number; microphones: number; stopped: number;
       socketAvailable?: boolean; response: number; speak(): void; partial(text: string): void; turns: string[];
     };
   }
@@ -197,6 +197,7 @@ async function openLocalMic(t: TestContext, engine: 'stream' | 'local') {
     window.fetch = async (input, init) => {
       if (String(input).startsWith('/api/voice-companion/status')) {
         speech.status++;
+        window.speech.checkMethod = init?.method;
         return Response.json({ ...speech, streamingAsrWsUrl: 'ws://127.0.0.1:8082', localSttName: speech.whisperReady ? 'Whisper' :
           speech.sensevoiceReady ? 'SenseVoice' : speech.streamingAsrReady ? 'Zipformer' : 'none' });
       }
@@ -255,6 +256,7 @@ test('no local recognizer prevents listening and transcription and offers model 
     const { status, microphones, transcribe } = window.speech;
     return { status, microphones, transcribe, listening: !!document.querySelector('.otv-sk-pill.is-listening') };
   }), { status: 1, microphones: 0, transcribe: 0, listening: false });
+  assert.equal(await page.evaluate(() => window.speech.checkMethod), 'POST');
   assert.match(await page.$eval('.otv-sk-meta', el => el.textContent), /speech model/i);
   await page.click('.otv-sk-pill-main');
   assert.equal(await page.evaluate(() => document.body.dataset.settings), 'openskydive');
