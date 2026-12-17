@@ -55,8 +55,9 @@ export function canvasPersistence({
     rebased.set(current, next);
     // An ACK can make an apparent no-op (e.g. add then undo) a real edit.
     // Advance its durable base too, keeping the enqueue-time account.
+    if (mounted) return;
     const slot = slots.get(current);
-    if (!mounted && slot) persist(next, slot);
+    if (slot) persist(next, slot);
   }
 
   return {
@@ -91,9 +92,8 @@ export function canvasPersistence({
       const key = canvasKey(activeProjectId, activeCanvasId);
       const doc = get().canvases[key];
       if (signal.aborted || !doc || deletingCanvases.has(key)) return;
-      const state = get();
-      const scope = !mounted && !hosted && draftScope(state.accountStatus);
-      const root = scope && state.projects.find(project => project.id === activeProjectId)?.rootDir;
+      const scope = !mounted && !hosted && draftScope(get().accountStatus);
+      const root = scope && get().projects.find(project => project.id === activeProjectId)?.rootDir;
       const retireDraft = scope && root && doc.projectId === activeProjectId && doc.id === activeCanvasId
         ? persist(doc, [scope, root, activeProjectId, activeCanvasId, clientSaveId])
         : undefined;
@@ -111,9 +111,9 @@ export function canvasPersistence({
           try {
             return await api.saveCanvas(activeProjectId, sent, clientSaveId);
           } catch (error) {
-            // A 409 definitively rejected this attempt. A transport failure
+            // A client error rejected this attempt. A transport failure
             // may hide a commit, even after several earlier offline writes.
-            if (error instanceof ApiError && error.status === 409) {
+            if (error instanceof ApiError && error.status < 500) {
               if (!attempts.length) unacknowledged.delete(key);
             } else if (attempts.at(-1) !== sent) {
               attempts.push(sent);

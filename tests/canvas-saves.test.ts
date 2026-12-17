@@ -441,3 +441,51 @@ test('a rejected delete followed by a failed conflict read cannot undo a remote 
   assert.equal(await canvasSaves.flushAll(), true);
   assert.deepEqual(state.getActiveCanvas().nodes, []);
 });
+
+test('a 403 cannot make Undo resurrect a node deleted by another writer', async t => {
+  const { useAppStore, api, canvasSaves, ApiError } = await loadCanvasStore(t);
+  const a = { id: 'deleted', type: 'text', data: {}, position: { x: 0, y: 0 } };
+  const base = { projectId: 'p', id: 'a', name: 'Scene', revision: 'one', nodes: [a], edges: [] };
+  useAppStore.setState({ activeProjectId: 'p', activeCanvasId: 'a', canvases: { 'p:a': base } });
+  const state = useAppStore.getState();
+  let attempts = 0;
+  api.getCanvas = async () => ({ ...base, nodes: [], revision: 'two' });
+  api.saveCanvas = async (_: string, doc: CanvasDocument) => {
+    if (!attempts++) throw new ApiError('denied', 403);
+    if (doc.revision === base.revision) throw new ApiError('conflict', 409);
+    return doc;
+  };
+  state.setNodes([], true, true);
+  assert.equal(await canvasSaves.flushAll(), false);
+  state.undo();
+  assert.equal(await canvasSaves.flushAll(), true);
+  assert.deepEqual(state.getActiveCanvas().nodes, []);
+});
+
+test('a retry that finds its own commit on disk preserves earlier undo entries', async t => {
+  const { useAppStore, api, canvasSaves, ApiError } = await loadCanvasStore(t);
+  const a = { id: 'first', type: 'text', data: {}, position: { x: 0, y: 0 } };
+  const b = { ...a, id: 'second' };
+  const base = { projectId: 'p', id: 'a', name: 'Scene', revision: 'one', nodes: [], edges: [] };
+  useAppStore.setState({ activeProjectId: 'p', activeCanvasId: 'a', canvases: { 'p:a': base } });
+  const state = useAppStore.getState();
+  let disk: CanvasDocument | undefined;
+  api.getCanvas = async () => disk;
+  api.saveCanvas = async (_: string, doc: CanvasDocument) => {
+    if (!disk) {
+      disk = { ...doc, revision: 'two', updatedAt: 'later' };
+      throw new TypeError('connection reset after commit');
+    }
+    if (doc.revision !== disk.revision) throw new ApiError('conflict', 409);
+    return disk = { ...doc, revision: 'three' };
+  };
+  state.setNodes([a], true, true);
+  state.setNodes([a, b], true, true);
+  assert.equal(await canvasSaves.flushAll(), false);
+  assert.equal(await canvasSaves.flushAll(), true);
+  state.undo();
+  assert.deepEqual(state.getActiveCanvas().nodes, [a]);
+  state.undo();
+  assert.deepEqual(state.getActiveCanvas().nodes, []);
+  await canvasSaves.flushAll();
+});

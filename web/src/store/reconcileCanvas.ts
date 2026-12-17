@@ -89,9 +89,17 @@ export async function rebaseConflict({
   // A lost response may be followed by independent job output. Use the
   // attempted write only where its individual effects are visible on disk.
   const prior = unacknowledged.get(key)?.filter(doc => doc.revision === current.revision) ?? [];
+  // The sidecar stamps its own timestamp and revision. If all editable
+  // content matches a sent snapshot, this is a lost ACK, not a remote edit.
+  const { name, viewport, consistencyLock, nodes, edges } = latest;
+  const committed = prior.find(doc => doc.name === name && equal(doc.viewport, viewport) &&
+    equal(doc.consistencyLock, consistencyLock) && equal(doc.nodes, nodes) && equal(doc.edges, edges));
+  if (committed) {
+    rebasePending({ get, set, key, unacknowledged, rebase }, latest, committed);
+    return { current, merged: get().canvases[key] };
+  }
   const merged = reconcileCanvas(current, latest, undefined, ...prior);
   unacknowledged.delete(key);
-  const { name, viewport, consistencyLock, nodes, edges } = latest;
   set(state => ({
     canvases: { ...state.canvases, [key]: merged },
     historyPast: { ...state.historyPast, [key]: [{ nodes, edges, fields: { name, viewport, consistencyLock } }] },
