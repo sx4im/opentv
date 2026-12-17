@@ -66,7 +66,8 @@ export function useAgentTextModels(agentId: string, selected?: string, choice?: 
   }
   if (!native) {
     const saved = defaultAgent?.agentId === agentId ? defaultAgent.modelId : undefined;
-    const fallback = discoveryOff ? saved : undefined;
+    const bound = scope === 'session' && selected && selected !== 'default' ? selected : undefined;
+    const fallback = discoveryOff ? bound ?? saved : undefined;
     const cli = selectCliModels(agent, choice ?? selected, saved, fallback);
     const defaultId = choice ? selectCliModels(agent, selected, saved, fallback).selectedModelId : cli.selectedModelId;
     return { ...cli, defaultId, selectedKey: cli.selectedModelId, unavailable: false, canUseModel };

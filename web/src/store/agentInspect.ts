@@ -103,6 +103,19 @@ export function cancelAgentInspect(
   }
 }
 
+export async function refreshAgents(store: StoreApi<AppState>, selectableAgents: InspectHelpers['selectableAgents'], refresh?: boolean) {
+  const disabled = () => store.getState().runtimeConfig.killSwitches?.localAgentsAutoDetect === false;
+  if (disabled()) return false;
+  const discovered = await api.listLocalAgents(refresh);
+  if (disabled()) return false;
+  store.setState({
+    localAgents: selectableAgents(discovered),
+    allLocalAgents: discovered,
+    customAgents: discovered.filter(a => a.isCustom),
+  });
+  return true;
+}
+
 export async function deleteCustomAgent(store: StoreApi<AppState>, agentId: string) {
   await api.deleteCustomAgent(agentId);
   // The discovery endpoint may be disabled while deletion remains available.

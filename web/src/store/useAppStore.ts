@@ -4111,14 +4111,8 @@ function createAppStore(
 
   refreshAgents: async (refresh) => {
     try {
-      const discovered = await api.listLocalAgents(refresh);
-      if (get().runtimeConfig.killSwitches?.localAgentsAutoDetect === false) return false;
-      set({
-        localAgents: selectableAgents(discovered),
-        allLocalAgents: discovered,
-        customAgents: discovered.filter(a => a.isCustom),
-      });
-      return true;
+      const { refreshAgents } = await import('./agentInspect');
+      return await refreshAgents(store, selectableAgents, refresh);
     } catch { return false; }
   },
 

@@ -1248,8 +1248,10 @@ test('deleting a custom Agent removes it locally when the discovery endpoint is 
   const disabled = store.getState().runtimeConfig;
   store.setState({ runtimeConfig: { ...disabled, killSwitches: {} } });
   const late = Promise.withResolvers<unknown[]>();
-  api.listLocalAgents = () => late.promise;
+  const started = Promise.withResolvers<void>();
+  api.listLocalAgents = () => { started.resolve(); return late.promise; };
   const scanning = store.getState().refreshAgents(true);
+  await started.promise;
   store.setState({ runtimeConfig: disabled });
   api.deleteCustomAgent = async () => {};
   await store.getState().deleteCustomAgent(removed.id);
