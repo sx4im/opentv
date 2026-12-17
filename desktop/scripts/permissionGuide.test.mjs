@@ -141,4 +141,21 @@ test('macOS permission guide registers TCC, auto-returns on active permission gr
   handlePermissionIpc(host, 'close-permission-guide', guideEvent2, [false]);
   assert.equal(guideWindows[2].isDestroyed(), true);
   assert.equal(focused.length, 1);
+
+  await t.test('a policy close cancels a guide still opening settings or loading its page', async () => {
+    const options = { pane: 'screen', preloadPath: host.preloadPath, electronApi };
+    const opening = openPermissionGuideWindow({ ...options, openSettings: async () => {} });
+    closePermissionGuideWindow();
+    await opening;
+    assert.equal(guideWindows.length, 3);
+
+    class InterruptedWindow extends MockGuideWindow {
+      async loadURL() { closePermissionGuideWindow(); }
+    }
+    await openPermissionGuideWindow({
+      ...options, electronApi: { ...electronApi, BrowserWindow: InterruptedWindow }, openSettings: async () => {},
+    });
+    assert.equal(guideWindows[3].isDestroyed(), true);
+    assert.equal(guideWindows[3].shown, undefined);
+  });
 });

@@ -39,6 +39,7 @@ export interface NativePermissionStatus {
 }
 
 let guideWindow: ElectronBrowserWindow | null = null;
+let guideGeneration = 0;
 let pollTimer: NodeJS.Timeout | null = null;
 let autoCloseTimer: NodeJS.Timeout | null = null;
 let activePane: PermissionPane = 'accessibility';
@@ -415,6 +416,8 @@ export function isPermissionGuideSender(sender: unknown): boolean {
 }
 
 export function closePermissionGuideWindow(): void {
+  // A policy close can arrive while System Settings is opening, before a window exists.
+  guideGeneration++;
   if (pollTimer) {
     clearInterval(pollTimer);
     pollTimer = null;
@@ -462,7 +465,9 @@ export async function openPermissionGuideWindow(options: {
     }
   }
 
+  const generation = guideGeneration;
   await (options.openSettings ? options.openSettings(options.pane) : openMacPrivacySettings(options.pane, shell));
+  if (generation !== guideGeneration) return before;
 
   if (guideWindow && !guideWindow.isDestroyed()) {
     void guideWindow.webContents
@@ -523,6 +528,7 @@ export async function openPermissionGuideWindow(options: {
   guideWindow = win;
   const html = buildGuideHtml(iconDataUrl, options.pane, options.locale);
   await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+  if (win !== guideWindow || win.isDestroyed()) return before;
   win.showInactive();
 
   const pollIntervalMs = options.pollIntervalMs ?? 800;
