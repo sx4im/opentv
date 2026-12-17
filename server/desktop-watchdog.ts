@@ -1,3 +1,5 @@
+import { getHeapStatistics, type HeapInfo } from 'node:v8';
+import type { OpenTvTracker } from './tracking.ts';
 import { monitorEventLoopDelay, type IntervalHistogram } from 'node:perf_hooks';
 import type { DiagnosticsRecorder } from './diagnostics.ts';
 
@@ -60,4 +62,21 @@ export function monitorDesktopStalls(
     clearInterval(timer);
     histogram.disable();
   };
+}
+
+export function monitorHeap(
+  tracker: Pick<OpenTvTracker, 'capture' | 'isActive'>, sample = Math.random(),
+  read: () => Pick<HeapInfo, 'used_heap_size' | 'heap_size_limit'> = getHeapStatistics,
+) {
+  if (sample >= 0.05) return () => {};
+  const timer = setInterval(() => {
+    if (!tracker.isActive()) return;
+    const { used_heap_size, heap_size_limit } = read();
+    tracker.capture('daemon-health', {
+      heap_used_bytes: used_heap_size, heap_limit_bytes: heap_size_limit,
+      heap_usage_pct: Math.round(100 * used_heap_size / heap_size_limit),
+    }, { surface: 'desktop' });
+  }, 60_000);
+  timer.unref();
+  return () => clearInterval(timer);
 }

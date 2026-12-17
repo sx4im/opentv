@@ -7,7 +7,7 @@ import { fileValidator } from './file-cache.ts';
 import { desktopRuntimeConfig, type RuntimeConfigStore } from './signed-config/store.ts';
 import { defaultRuntimeConfig } from '../shared/runtime-config.ts';
 import { guardApiRequests, hasEmptyBody, localRequestPort, mediaType, peerSocket } from './request-guard.ts';
-import { monitorDesktopStalls, watchDesktopParent } from './desktop-watchdog.ts';
+import { monitorDesktopStalls, monitorHeap, watchDesktopParent } from './desktop-watchdog.ts';
 import { rechargeRoutes } from './recharge.ts';
 import { desktopConsentChanged, desktopFailure, desktopFault, desktopRequest, monitorDesktopFaults } from './desktop-diagnostics.ts';
 import { STREAMING_ASR_WS_URL, voiceCompanionRoutes } from './voice-companion.ts';
@@ -357,9 +357,7 @@ export async function createServer(
   store.onWrite = (projectId: string) => {
     watcher.markInternalWrite(projectId);
   };
-  const providers = options.configPath
-    ? new ProviderService(options.configPath)
-    : getProviderService();
+  const providers = options.configPath ? new ProviderService(options.configPath) : getProviderService();
 
   const tracker = new OpenTvTracker({
     configFilePath: providers.configPath,
@@ -3912,9 +3910,11 @@ export async function createServer(
     return { port: actualPort, url: currentBaseUrl };
   };
 
-  const stopMonitor = process.env.OPENTV_DESKTOP_APP === '1' ? monitorDesktopStalls(diagnosticsRecorder) : undefined;
+  const stopMonitor = desktopApp ? monitorDesktopStalls(diagnosticsRecorder) : undefined;
+  const stopHeap = desktopApp ? monitorHeap(tracker) : undefined;
   const close = async (): Promise<void> => {
     stopMonitor?.();
+    stopHeap?.();
     eventsShutdown.abort();
     const closeWatcher = maintenance.drain().then(() => watcher.closeAll());
     cancelLocalH3(providers);
