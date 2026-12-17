@@ -2172,17 +2172,18 @@ function mergeCustomUserModels(info: LocalAgentInfo, customModelsByAgent: Record
   return { ...info, models: mergedIds, modelItems: mergedItems };
 }
 
-async function buildAgentSnapshot(): Promise<LocalAgentInfo[]> {
+async function buildAgentSnapshot(only?: string): Promise<LocalAgentInfo[]> {
   const [customDefs, userSettings, diskCache] = await Promise.all([
     readCustomAgentsFromConfig(),
     getProviderService().getUserSettings().catch(() => ({})),
     readDiskCache(),
   ]);
+  const builtins = only ? BUILTIN_LOCAL_AGENTS.filter(def => def.id === only) : BUILTIN_LOCAL_AGENTS;
   const [builtinResults, customResults] = await Promise.all([
-    Promise.all(BUILTIN_LOCAL_AGENTS.map((def) => trackDiscovery(probeBuiltinAgent(def, false, diskCache[def.id])))),
+    Promise.all(builtins.map((def) => trackDiscovery(probeBuiltinAgent(def, false, diskCache[def.id])))),
     Promise.all(
       customDefs
-        .filter((c) => c && c.id && c.bin)
+        .filter((c) => c && c.id && c.bin && (!only || c.id === only))
         .map((custom) => trackDiscovery(probeCustomAgent(custom, false, diskCache[custom.id]))),
     ),
   ]);
@@ -2194,7 +2195,6 @@ async function buildAgentSnapshot(): Promise<LocalAgentInfo[]> {
 
   const binMap = new Map<string, string>();
   const agents: LocalAgentInfo[] = [];
-
   for (const item of [...builtinResults, ...customResults]) {
     agents.push(mergeCustomUserModels(item.info, customModelsByAgent));
     if (item.binPath) {
@@ -2203,11 +2203,12 @@ async function buildAgentSnapshot(): Promise<LocalAgentInfo[]> {
   }
 
   agents.sort((a, b) => Number(b.installed) - Number(a.installed));
-  cachedAgents = { fetchedAt: Date.now(), agents, binMap };
+  if (!only) cachedAgents = { fetchedAt: Date.now(), agents, binMap };
   return agents;
 }
 
-export async function discoverLocalAgents(options: { refresh?: boolean } = {}): Promise<LocalAgentInfo[]> {
+export async function discoverLocalAgents(options: { refresh?: boolean; only?: string } = {}): Promise<LocalAgentInfo[]> {
+  if (options.only) return buildAgentSnapshot(options.only);
   if (options.refresh === true) {
     if (!inFlightRefresh) {
       const refreshRun = buildAgentSnapshot().finally(() => {

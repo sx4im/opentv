@@ -716,3 +716,30 @@ test('disabling automatic discovery during custom registration stops pending sav
   assert.equal(save.mock.callCount(), 1);
   assert.deepEqual((await accepted.json()).agents, []);
 });
+
+test('explicit custom turns keep saved arguments without probing the CLI when discovery is disabled', async t => {
+  const f = await fixture(t);
+  const home = f.options.home;
+  const configPath = path.join(home, 'config.json');
+  const env = manageOpenDesignFixture(t, home);
+  env.setEnvironment({ HOME: home, USERPROFILE: home, OPENTV_HOME: home, OPENTV_CONFIG_PATH: configPath, OPENTV_TELEMETRY: '0' });
+  const agentId = 'custom-no-probe';
+  await writeFile(configPath, JSON.stringify({ customAgents: [{
+    id: agentId, label: 'Local', bin: process.execPath, argsTemplate: ['-e', 'console.log("saved arguments")'],
+  }] }));
+  f.advance(envelope(1, { killSwitches: { localAgentsAutoDetect: false } }));
+  const studio = await createServer({
+    runtimeConfig: f.store, projectsDir: path.join(home, 'projects'), configPath,
+    templatesPath: path.join(home, 'templates.json'), enableWatcher: false, writeRuntimeState: false,
+  });
+  env.trackStudio(studio);
+  await studio.listen(0, '127.0.0.1');
+  await f.store.refresh();
+  const messages: string[] = [];
+  const run = Reflect.get(studio.agentRuntime, 'runLocalCliTurn');
+  await run.call(studio.agentRuntime, { agentId }, home, 'hello', '', '', undefined, new AbortController().signal, {
+    onStatus() {}, onMessageDelta() {}, onMessageComplete(_id: string, text: string) { messages.push(text); },
+  });
+  assert.deepEqual(messages, ['saved arguments']);
+  await assert.rejects(readFile(path.join(home, 'agent-discovery-cache.json')), { code: 'ENOENT' });
+});

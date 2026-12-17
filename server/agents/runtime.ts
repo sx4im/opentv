@@ -112,7 +112,7 @@ import {
   type ProviderAdapterCallbacks,
 } from './adapters.ts';
 import {
-  agentInvocation, discoverLocalAgents, inspectLocalAgent, getBuiltinAgentDef, resolveAgentIdAlias, resolveDiscoveredAgentBinary,
+  agentInvocation, discoverLocalAgents, getBuiltinAgentDef, resolveAgentIdAlias, resolveDiscoveredAgentBinary,
 } from './discovery.ts';
 import { AgentSettingsConflict, compactDecisions, resolveTurnDecisions } from './turn-decisions.ts';
 import { canvasWrites, computeStructuralCanvasRevision, TurnGuard } from './turn-guard.ts';
@@ -4051,8 +4051,8 @@ ${choiceHint}
   ): Promise<void> {
     const canonicalAgentId = resolveAgentIdAlias(session.agentId);
     const bin = await resolveDiscoveredAgentBinary(canonicalAgentId, this.autoDetect);
-    const selectedAgent = async () => this.autoDetect()
-      ? (await discoverLocalAgents()).find(agent => agent.id === canonicalAgentId) : inspectLocalAgent(canonicalAgentId);
+    const selectedAgent = async () => (await discoverLocalAgents(this.autoDetect() ? {} : { only: canonicalAgentId }))
+      .find(agent => agent.id === canonicalAgentId);
     if (!bin) {
       throw new Error(`未检测到本地 CLI "${canonicalAgentId}"，请确认已安装并在 PATH 中，或切换为 OpenDesign TV 原生智能体。`);
     }
