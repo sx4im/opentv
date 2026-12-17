@@ -119,9 +119,11 @@ export async function generateLocalAgentText(
       `本地 Coding Agent "${req.agentId}" 不支持只读文本节点运行，请切换为 Codex、Claude Code、Antigravity 等受支持的本地 Agent 或云端模型。`,
     );
   }
+  // Text nodes name a single supported CLI. Its aliases are resolved directly,
+  // so a missing executable never needs to trigger automatic discovery.
   const bin = customBinaryResolverForTests
     ? await customBinaryResolverForTests(canonicalAgentId)
-    : await resolveDiscoveredAgentBinary(canonicalAgentId);
+    : await resolveDiscoveredAgentBinary(canonicalAgentId, false);
   if (!bin) {
     throw new Error(
       `未检测到本地 Coding Agent "${req.agentId}"，请确认已安装并在 PATH 中，或切换为其他可用模型。`,

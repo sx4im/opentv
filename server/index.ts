@@ -359,8 +359,8 @@ export async function createServer(
     : getProviderService();
 
   let initialPolicy: Promise<void> | undefined;
-  const autoDetect = () => config().killSwitches?.localAgentsAutoDetect !== false;
-  const h3Enabled = () => config().killSwitches?.localH3Install !== false;
+  const autoDetect = () => !initialPolicy && config().killSwitches?.localAgentsAutoDetect !== false;
+  const h3Enabled = () => !initialPolicy && config().killSwitches?.localH3Install !== false;
   if (runtime) setLocalH3InstallPolicy(providers, h3Enabled);
   const unavailable = (c: Context) => c.json({ error: 'Temporarily disabled' }, 503, { 'Cache-Control': 'no-store' });
 
@@ -3881,6 +3881,7 @@ export async function createServer(
         void stopLocalModelProcesses().catch(() => console.warn('Could not stop local voice models'));
       }
     });
+    void initialPolicy?.then(() => { initialPolicy = undefined; });
     if (shouldWriteRuntimeState) {
       const desktopAppPath = process.env.OPENTV_DESKTOP_APP_PATH?.trim() || undefined;
       await writeRuntimeState(

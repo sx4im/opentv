@@ -593,3 +593,60 @@ test('disabling voice aborts pending model work before it can spawn a downloader
   assert.equal(response.status, 400);
   assert.equal((await response.json()).ok, false);
 });
+
+test('a missing text-node CLI cannot trigger full discovery when automatic scans are disabled', async t => {
+  const f = await fixture(t);
+  const home = f.options.home;
+  const env = manageOpenDesignFixture(t, home);
+  env.setEnvironment({ HOME: home, USERPROFILE: home, OPENTV_HOME: home, OPENTV_TELEMETRY: '0' });
+  f.advance(envelope(1, { killSwitches: { localAgentsAutoDetect: false } }));
+  const studio = await createServer({
+    runtimeConfig: f.store, projectsDir: path.join(home, 'projects'), configPath: path.join(home, 'config.json'),
+    templatesPath: path.join(home, 'templates.json'), enableWatcher: false, writeRuntimeState: false,
+  });
+  env.trackStudio(studio);
+  await studio.listen(0, '127.0.0.1');
+  await f.store.refresh();
+  const { BUILTIN_LOCAL_AGENTS, clearAgentDiscoveryCache } = await import('../server/agents/discovery.ts');
+  clearAgentDiscoveryCache();
+  const index = BUILTIN_LOCAL_AGENTS.findIndex(def => def.id === 'codex');
+  const original = BUILTIN_LOCAL_AGENTS[index];
+  BUILTIN_LOCAL_AGENTS[index] = { ...original, bin: 'opentv-missing-agent-for-runtime-test', binAliases: [] };
+  const other = BUILTIN_LOCAL_AGENTS.findIndex(def => def.id === 'agy');
+  const unrelated = BUILTIN_LOCAL_AGENTS[other];
+  let scanned = false;
+  BUILTIN_LOCAL_AGENTS[other] = { ...unrelated, get bin() { scanned = true; return unrelated.bin; } };
+  t.after(() => {
+    BUILTIN_LOCAL_AGENTS[index] = original;
+    BUILTIN_LOCAL_AGENTS[other] = unrelated;
+    clearAgentDiscoveryCache();
+  });
+  await assert.rejects(studio.providers.generateText({
+    providerId: 'local-agent', model: 'local-agent/codex', messages: [{ role: 'user', content: 'hello' }],
+  }), /codex/i);
+  assert.equal(scanned, false);
+});
+
+test('the shared MCP H3 launch guard covers a cold start until the initial refresh settles', async t => {
+  const f = await fixture(t);
+  const home = f.options.home;
+  const env = manageOpenDesignFixture(t, home);
+  env.setEnvironment({ HOME: home, USERPROFILE: home, OPENTV_HOME: home, OPENTV_TELEMETRY: '0' });
+  const response = Promise.withResolvers<Response>();
+  const runtimeConfig = new RuntimeConfigStore({ ...f.options, fetcher: () => response.promise });
+  const studio = await createServer({
+    runtimeConfig, projectsDir: path.join(home, 'projects'), configPath: path.join(home, 'config.json'),
+    templatesPath: path.join(home, 'templates.json'), enableWatcher: false, writeRuntimeState: false,
+  });
+  env.trackStudio(studio);
+  await studio.listen(0, '127.0.0.1');
+  const { startLocalH3 } = await import('../server/providers/h3-install.ts');
+  const launch = () => startLocalH3(studio.providers, { port: -1 });
+  try {
+    assert.throws(launch, /disabled/);
+  } finally {
+    response.resolve(Response.json(envelope(1)));
+  }
+  await runtimeConfig.refresh();
+  assert.throws(launch, /Invalid H3 installation options/);
+});
