@@ -1,9 +1,55 @@
-import { readFile } from 'node:fs/promises';
+import os from 'node:os';
+import { createUpdateTracking } from '../src/updateTracking.ts';
+import { OpenTvTracker } from '../../server/tracking.ts';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
 import { test } from 'node:test';
 import { createDesktopUpdates, createShutdown } from '../src/updates.ts';
+
+test('waits for pending install batches before quit or restart and confirms the upgrade on first launch', async t => {
+  for (const mode of ['quit', 'restart']) {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'opentv-flush-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const events = [];
+    const actions = [];
+    const tracker = new OpenTvTracker({ spmA: null });
+    tracker.isActive = () => true;
+    tracker.capture = (event, props) => events.push({ event, ...props });
+    const drained = Promise.withResolvers();
+    const totals = { accepted: 0, rejected: 0, duplicate: 0, dropped: 0 };
+    tracker.flush = async () => {
+      actions.push('flush');
+      if (actions.length === 1) return { ...totals, status: 'pending', pending: 1 };
+      await drained.promise;
+      return { ...totals, status: 'confirmed', pending: 0 };
+    };
+    const launch = (version) => createUpdateTracking(dir, dir, version, tracker);
+    const tracking = launch('0.1.3');
+    const target = '0.1.4';
+    tracking.report({ type: 'check_started', trigger: 'scheduled', metadata_only: false });
+    tracking.report({ type: 'check_finished', trigger: 'scheduled', metadata_only: false, outcome: 'available', target });
+    const updater = { on() {}, once() {}, quitAndInstall() { actions.push('restart'); } };
+    const shutdown = createShutdown(async () => {}, () => { actions.push('quit'); }, assert.fail,
+      { ...tracking, staged: () => ({ updater, target }) });
+    const done = mode === 'quit' ? shutdown.quit() : shutdown.restartAndInstall(updater, target);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(actions, ['flush', 'flush']);
+    drained.resolve();
+    await done;
+    assert.equal(actions.at(-1), mode);
+    launch(target);
+    launch(target);
+    assert.deepEqual(events.map(e => e.event), ['desktop_update_check_started', 'desktop_update_check_finished',
+      'desktop_update_install_started', 'desktop_update_install_finished']);
+    assert.equal(events.at(-1)?.from_version, '0.1.3');
+    assert.equal(events.at(-1)?.outcome, 'success');
+    assert.ok(Number.isSafeInteger(events[1].duration_ms));
+    assert.ok(Number.isSafeInteger(events[3].duration_ms));
+    assert.equal(actions.at(-1), 'flush');
+  }
+});
 
 test('Mac never hands a ZIP to Squirrel before the final online check and waits for verification', async () => {
   for (const mode of ['same', 'withdrawn', 'offline', 'signature', 'changed-digest', 'no-offer']) {
